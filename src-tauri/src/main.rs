@@ -121,9 +121,8 @@ fn starter_link_received(app: &AppHandle, via: &str, raw: &str) {
         log(&format!("실행: {} -env={} --kakao <가림> <가림>", exe.display(), link.game_status));
         match launch::shell_execute(&exe, &link.launcher_args(), &dir) {
             Ok(()) => {
-                log("게임 런처를 실행했습니다. 런처 시제품을 종료합니다.");
-                std::thread::sleep(std::time::Duration::from_millis(500));
-                app.exit(0);
+                log("게임 런처를 실행했습니다.");
+                quit_after_cookie_commit(&app);
             }
             Err(err) => {
                 log(&format!("게임 런처 실행 실패: {err}"));
@@ -135,6 +134,31 @@ fn starter_link_received(app: &AppHandle, via: &str, raw: &str) {
 }
 
 static LAUNCHING: AtomicBool = AtomicBool::new(false);
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
+/// WebView2(Chromium)는 쿠키를 약 30초마다 모아서 디스크에 기록하고, 이를 앞당기는 API가 없다.
+/// 로그인 직후 바로 종료하면 "로그인 상태 유지" 쿠키가 사라지므로, 창은 바로 숨기되
+/// 프로세스는 기록 주기가 지날 때까지 기다렸다가 끝낸다.
+const COOKIE_COMMIT_WAIT: std::time::Duration = std::time::Duration::from_secs(31);
+
+fn quit_after_cookie_commit(app: &AppHandle) {
+    if QUITTING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    for window in app.webview_windows().values() {
+        let _ = window.hide();
+    }
+    log(&format!(
+        "창을 숨겼습니다. 쿠키가 디스크에 기록되도록 {}초 뒤 종료합니다.",
+        COOKIE_COMMIT_WAIT.as_secs()
+    ));
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(COOKIE_COMMIT_WAIT);
+        log("종료합니다.");
+        app.exit(0);
+    });
+}
 
 fn set_main_title(app: &AppHandle, status: &str) {
     if let Some(window) = app.get_webview_window("main") {
@@ -265,11 +289,15 @@ fn main() {
                 .inner_size(1280.0, 800.0)
                 .build()?;
             fit_zoom(&window);
-            let resized = window.clone();
-            window.on_window_event(move |event| {
-                if matches!(event, tauri::WindowEvent::Resized(_)) {
-                    fit_zoom(&resized);
+            let main_window = window.clone();
+            window.on_window_event(move |event| match event {
+                tauri::WindowEvent::Resized(_) => fit_zoom(&main_window),
+                // X로 닫을 때도 쿠키 기록을 기다린다(게임 실행 후 종료와 같은 처리).
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    quit_after_cookie_commit(main_window.app_handle());
                 }
+                _ => {}
             });
             Ok(())
         })
