@@ -51,7 +51,15 @@ pub enum Runtime {
 /// 창을 만들기 전에 부른다. 필요하면 확인을 받아 고정 버전을 받고, 환경변수를 설정한다.
 pub fn ensure(data_dir: &Path, log: fn(&str)) -> Runtime {
     if let Some(folder) = std::env::var_os(ENV_FOLDER) {
-        return Runtime::FromEnv(folder.to_string_lossy().into_owned());
+        // 설치 스크립트나 실행 옵션이 가리키는 폴더가 지워졌으면 무시하고 아래에서 다시 찾거나 받는다.
+        if Path::new(&folder).join(BROWSER_EXE).is_file() {
+            return Runtime::FromEnv(folder.to_string_lossy().into_owned());
+        }
+        log(&format!(
+            "{ENV_FOLDER}가 가리키는 폴더에 {BROWSER_EXE}가 없어 무시합니다: {}",
+            folder.to_string_lossy()
+        ));
+        std::env::remove_var(ENV_FOLDER);
     }
     // POE2_WEBVIEW2_FIXED: 설치된 런타임이 있어도 고정 버전을 쓴다(Windows에서 스팀덱 경로를 시험할 때).
     let force_fixed = std::env::var_os("POE2_WEBVIEW2_FIXED").is_some();
@@ -250,6 +258,14 @@ fn sha256_file(path: &Path, cancel: &AtomicBool) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn install_script_pins_the_same_runtime() {
+        let script = include_str!("../../scripts/steamdeck-install.sh");
+        assert!(script.contains(&format!("WEBVIEW2_VERSION=\"{FIXED_VERSION}\"")), "버전");
+        assert!(script.contains(&format!("WEBVIEW2_URL=\"{FIXED_URL}\"")), "주소");
+        assert!(script.contains(&format!("WEBVIEW2_SHA256=\"{FIXED_SHA256}\"")), "SHA-256");
+    }
 
     #[test]
     fn hashes_known_value() {
