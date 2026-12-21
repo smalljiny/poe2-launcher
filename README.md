@@ -21,6 +21,7 @@
    `POE2_Launcher.exe -env=<gameStatus> --kakao <token> <userCode>`를 실행합니다(셸 실행 → UAC). POE2_Launcher가 패치 후 게임을 띄웁니다.
 6. 창을 바로 숨기고 31초 뒤 종료합니다. WebView2는 쿠키를 약 30초마다 디스크에 기록하므로, 바로 끝내면 로그인 유지 쿠키가 사라집니다. X로 닫을 때도 같습니다.
 
+- 게임이 없으면(스팀덱의 새 Proton 환경 등) 카카오게임즈 공식 설치 프로그램(`PathOfExile2_Setup.exe`)을 받아 실행할지 묻습니다. 설치가 끝나면 런처를 다시 실행합니다.
 - 게임 폴더: `HKCU\Software\DaumGames\POE2\InstallPath` → 제거 정보의 `InstallLocation` → `C:\Daum Games\Path of Exile2`
 - 중복 실행 방지: 이미 실행 중이면 기존 창을 앞으로 가져오고, 종료 대기 중이면 종료를 취소하고 다시 시작합니다.
 

@@ -79,6 +79,49 @@ pub fn find_install_dir(execute: &str) -> Option<PathBuf> {
         .find(|dir| dir.join(execute).is_file())
 }
 
+/// 카카오게임즈 공식 POE2 설치 프로그램(Kakao Games Corp. 서명, 약 7MB). 게임 본체는 설치 후 POE2_Launcher가 받는다.
+pub const SETUP_URL: &str = "https://patch.poe2.kakaogames.com/kg_live/Game/poe2/Install/PathOfExile2_Setup.exe";
+
+/// 예/아니요 확인 창. 예를 누르면 true.
+pub fn ask_yes_no(title: &str, text: &str) -> bool {
+    use std::{ffi::OsStr, os::windows::ffi::OsStrExt, ptr};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MessageBoxW, IDYES, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO,
+    };
+    let wide = |s: &str| OsStr::new(s).encode_wide().chain(Some(0)).collect::<Vec<u16>>();
+    let (text, title) = (wide(text), wide(title));
+    unsafe {
+        MessageBoxW(
+            ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND,
+        ) == IDYES
+    }
+}
+
+/// 설치 프로그램을 임시 폴더에 받는다.
+pub fn download_setup() -> Result<PathBuf, String> {
+    use std::{ffi::OsStr, os::windows::ffi::OsStrExt, ptr};
+    use windows_sys::Win32::System::Com::Urlmon::URLDownloadToFileW;
+    let dir = std::env::temp_dir().join("poe2-launcher-poc");
+    std::fs::create_dir_all(&dir).map_err(|err| format!("임시 폴더를 만들지 못했습니다: {err}"))?;
+    let target = dir.join("PathOfExile2_Setup.exe");
+    let _ = std::fs::remove_file(&target);
+    let wide = |s: &OsStr| s.encode_wide().chain(Some(0)).collect::<Vec<u16>>();
+    let url = wide(OsStr::new(SETUP_URL));
+    let file = wide(target.as_os_str());
+    let hr = unsafe { URLDownloadToFileW(ptr::null_mut(), url.as_ptr(), file.as_ptr(), 0, ptr::null_mut()) };
+    if hr != 0 {
+        return Err(format!("내려받기 실패(HRESULT 0x{:08X})", hr as u32));
+    }
+    let size = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+    if size < 1_000_000 {
+        return Err(format!("받은 파일이 너무 작습니다({size}바이트)"));
+    }
+    Ok(target)
+}
+
 /// 탐색기에서 실행하듯 실행한다. POE2_Launcher.exe는 관리자 권한 실행으로 설정되어 있어
 /// 일반 프로세스 생성은 실패(740)하므로, 셸 실행으로 UAC 확인을 거치게 한다.
 pub fn shell_execute(exe: &Path, args: &str, dir: &Path) -> Result<(), String> {
@@ -178,6 +221,13 @@ mod tests {
         let dir = find_install_dir("POE2_Launcher.exe");
         println!("게임 폴더: {dir:?}");
         assert!(dir.is_some());
+    }
+
+    #[test]
+    #[ignore = "인터넷에서 설치 프로그램(약 7MB)을 받는다"]
+    fn downloads_game_setup() {
+        let path = download_setup().expect("내려받기");
+        println!("설치 프로그램: {}", path.display());
     }
 
     #[test]

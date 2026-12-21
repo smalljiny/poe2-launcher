@@ -114,7 +114,7 @@ fn starter_link_received(app: &AppHandle, via: &str, raw: &str) {
         set_main_title(&app, "게임 런처를 실행하는 중...");
         let Some(dir) = launch::find_install_dir(&link.execute) else {
             log(&format!("게임 폴더에서 {}을(를) 찾지 못했습니다.", link.execute));
-            set_main_title(&app, "게임 폴더를 찾지 못함 (로그 확인)");
+            offer_game_setup(&app);
             LAUNCHING.store(false, Ordering::SeqCst);
             return;
         };
@@ -132,6 +132,46 @@ fn starter_link_received(app: &AppHandle, via: &str, raw: &str) {
             }
         }
     });
+}
+
+/// 게임이 설치되어 있지 않으면(스팀덱의 새 Proton 환경 등) 공식 설치 프로그램을 받아 실행할지 묻는다.
+/// 설치는 이 런처와 같은 Windows(Proton) 환경에 되므로, 끝나면 런처를 다시 실행하면 된다.
+fn offer_game_setup(app: &AppHandle) {
+    // 게임 시작 팝업은 실행 결과를 기다리며 로딩 화면에 머무르므로 닫는다.
+    for (label, window) in app.webview_windows() {
+        if label != "main" {
+            let _ = window.destroy();
+        }
+    }
+    set_main_title(app, "게임이 설치되어 있지 않음");
+    let ask = "이 환경에 Path of Exile 2(카카오게임즈)가 설치되어 있지 않습니다.\n\n\
+               카카오게임즈 공식 설치 프로그램(PathOfExile2_Setup.exe)을 내려받아 실행할까요?\n\
+               설치가 끝나면 이 런처를 다시 실행하세요.";
+    if !launch::ask_yes_no("POE2 런처 시제품", ask) {
+        log("게임 설치를 사용자가 취소했습니다.");
+        return;
+    }
+    set_main_title(app, "설치 프로그램을 내려받는 중...");
+    log(&format!("설치 프로그램 내려받기: {}", launch::SETUP_URL));
+    let setup = match launch::download_setup() {
+        Ok(path) => path,
+        Err(err) => {
+            log(&format!("설치 프로그램 내려받기 실패: {err}"));
+            set_main_title(app, "설치 프로그램 내려받기 실패 (로그 확인)");
+            return;
+        }
+    };
+    let dir = setup.parent().map(Path::to_path_buf).unwrap_or_default();
+    match launch::shell_execute(&setup, "", &dir) {
+        Ok(()) => {
+            log("설치 프로그램을 실행했습니다.");
+            set_main_title(app, "설치가 끝나면 런처를 다시 실행하세요");
+        }
+        Err(err) => {
+            log(&format!("설치 프로그램 실행 실패: {err}"));
+            set_main_title(app, "설치 프로그램 실행 실패 (로그 확인)");
+        }
+    }
 }
 
 static LAUNCHING: AtomicBool = AtomicBool::new(false);
