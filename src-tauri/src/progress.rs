@@ -14,11 +14,11 @@ use std::{
 };
 
 use windows_sys::Win32::{
-    Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+    Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
     Graphics::Gdi::{GetStockObject, COLOR_BTNFACE, DEFAULT_GUI_FONT, HBRUSH},
     System::LibraryLoader::GetModuleHandleW,
     UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, GetSystemMetrics,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW, GetSystemMetrics,
         LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW, SendMessageW, SetForegroundWindow,
         SetWindowTextW, TranslateMessage, IDC_ARROW, MSG, SM_CXSCREEN, SM_CYSCREEN, WM_APP,
         WM_CLOSE, WM_DESTROY, WM_SETFONT, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_TOPMOST, WS_OVERLAPPED,
@@ -46,9 +46,15 @@ pub struct Reporter {
     status: usize,
 }
 
+/// 사용자가 진행 창을 닫아 취소를 요청했는지.
+pub fn cancel_requested() -> bool {
+    CANCEL.load(Ordering::SeqCst)
+}
+
 impl Reporter {
     pub fn set(&self, text: &str) {
-        if self.status != 0 {
+        // 취소를 요청한 뒤에는 "취소하는 중..." 문구를 덮어쓰지 않는다.
+        if self.status != 0 && !cancel_requested() {
             let text = wide(text);
             unsafe { SetWindowTextW(self.status as HWND, text.as_ptr()) };
         }
@@ -73,9 +79,16 @@ where
     let slot = Arc::clone(&result);
     let window_id = window as usize;
     let worker = std::thread::spawn(move || {
+        /// 작업이 패닉으로 끝나도(디버그 빌드) 창이 닫히도록 끝날 때 반드시 알린다.
+        struct NotifyDone(usize);
+        impl Drop for NotifyDone {
+            fn drop(&mut self) {
+                unsafe { PostMessageW(self.0 as HWND, WM_WORK_DONE, 0, 0) };
+            }
+        }
+        let _notify = NotifyDone(window_id);
         let value = work(reporter, &CANCEL);
         *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(value);
-        unsafe { PostMessageW(window_id as HWND, WM_WORK_DONE, 0, 0) };
     });
 
     unsafe {
@@ -93,7 +106,8 @@ where
 
 fn create_window(title: &str, text: &str) -> Option<HWND> {
     const WIDTH: i32 = 480;
-    const HEIGHT: i32 = 160;
+    const HEIGHT: i32 = 190;
+    const MARGIN: i32 = 16;
     let class = wide("poe2-launcher-progress");
     let title = wide(title);
     let text = wide(text);
@@ -128,15 +142,18 @@ fn create_window(title: &str, text: &str) -> Option<HWND> {
         if window.is_null() {
             return None;
         }
+        // 제목 표시줄과 테두리 크기는 DPI와 Wine 테마에 따라 달라지므로 실제 안쪽 영역에 맞춘다.
+        let mut client: RECT = std::mem::zeroed();
+        GetClientRect(window, &mut client);
         let status = CreateWindowExW(
             0,
             static_class.as_ptr(),
             text.as_ptr(),
             WS_CHILD | WS_VISIBLE | SS_CENTER,
-            16,
-            24,
-            WIDTH - 32,
-            HEIGHT - 64,
+            MARGIN,
+            MARGIN,
+            (client.right - 2 * MARGIN).max(1),
+            (client.bottom - 2 * MARGIN).max(1),
             window,
             ptr::null_mut(),
             instance,

@@ -13,7 +13,12 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-use std::{cell::Cell, sync::atomic::AtomicBool};
+use std::{
+    cell::Cell,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+const CANCELLED: &str = "취소했습니다";
 
 /// 받을 고정 버전. 새 버전으로 바꿀 때는 Microsoft WebView2 다운로드 페이지의 x64 .cab 주소와
 /// 그 파일의 SHA-256을 함께 바꾼다(서명이 Microsoft Corporation인지도 확인).
@@ -39,6 +44,8 @@ pub enum Runtime {
     Missing(String),
     /// 다른 런처 프로세스가 지금 WebView2를 받고 있음. 이 프로세스는 끝낸다.
     Busy,
+    /// 사용자가 내려받기를 거절했거나 진행 중에 취소함. 화면을 띄울 수 없으므로 이 프로세스는 끝낸다.
+    Cancelled,
 }
 
 /// 창을 만들기 전에 부른다. 필요하면 확인을 받아 고정 버전을 받고, 환경변수를 설정한다.
@@ -70,7 +77,7 @@ pub fn ensure(data_dir: &Path, log: fn(&str)) -> Runtime {
         );
         return Runtime::Busy;
     };
-    // 기다리는 사이 다른 프로세스가 받기를 끝냈을 수 있다.
+    // 앞선 확인과 잠금 획득 사이에 다른 프로세스가 받기를 끝냈을 수 있다.
     if downloaded.join(BROWSER_EXE).is_file() {
         use_folder(&downloaded);
         return Runtime::Fixed(downloaded);
@@ -83,7 +90,8 @@ pub fn ensure(data_dir: &Path, log: fn(&str)) -> Runtime {
          내려받는 동안 진행 상황 창이 뜹니다. 몇 분 정도 걸립니다."
     );
     if !crate::launch::ask_yes_no("POE2 런처", &ask) {
-        return Runtime::Missing("사용자가 WebView2 내려받기를 취소했습니다".into());
+        log("WebView2 내려받기를 사용자가 거절했습니다.");
+        return Runtime::Cancelled;
     }
     log(&format!("WebView2 고정 버전 {FIXED_VERSION} 내려받기 시작"));
     let (work_data, work_target) = (data_dir.to_path_buf(), downloaded.clone());
@@ -100,6 +108,11 @@ pub fn ensure(data_dir: &Path, log: fn(&str)) -> Runtime {
         Err(err) => {
             // 취소하거나 실패하면 받던 파일과 풀던 폴더를 남기지 않는다.
             let _ = std::fs::remove_dir_all(data_dir.join("webview2").join(".download"));
+            if crate::progress::cancel_requested() {
+                // 사용자가 창을 닫아 취소한 것이므로 오류로 알리지 않는다.
+                log(&format!("WebView2 준비를 사용자가 취소했습니다({err})."));
+                return Runtime::Cancelled;
+            }
             log(&format!("WebView2 준비 실패: {err}"));
             crate::launch::show_error(
                 "POE2 런처",
@@ -157,7 +170,7 @@ fn download_and_unpack(
     std::fs::create_dir_all(&work).map_err(|e| format!("작업 폴더를 만들지 못했습니다: {e}"))?;
     let cab = work.join("runtime.cab");
 
-    // 문구는 1%마다, 로그는 10%마다 바꾼다.
+    // 문구는 1%마다, 로그는 10%마다(전체 크기를 모르면 50MB마다) 남긴다.
     let last_percent = Cell::new(u64::MAX);
     let last_logged = Cell::new(u64::MAX);
     crate::launch::download_file(
@@ -169,15 +182,19 @@ fn download_and_unpack(
                 last_percent.set(percent);
                 report(&progress_text(received, total));
             }
-            if total.is_some() && percent / 10 != last_logged.get() {
-                last_logged.set(percent / 10);
-                log(&format!("WebView2 내려받는 중: {percent}% ({} MB)", received >> 20));
+            let step = if total.is_some() { percent / 10 } else { (received >> 20) / 50 };
+            if step != last_logged.get() {
+                last_logged.set(step);
+                match total {
+                    Some(_) => log(&format!("WebView2 내려받는 중: {percent}% ({} MB)", received >> 20)),
+                    None => log(&format!("WebView2 내려받는 중: {} MB", received >> 20)),
+                }
             }
         },
         cancel,
     )?;
     report("받은 파일을 확인하는 중입니다(SHA-256)...");
-    let hash = sha256_file(&cab)?;
+    let hash = sha256_file(&cab, cancel)?;
     if hash != FIXED_SHA256 {
         return Err(format!("받은 파일의 SHA-256이 다릅니다({hash})"));
     }
@@ -185,11 +202,15 @@ fn download_and_unpack(
     report("압축을 푸는 중입니다...");
 
     let unpacked = work.join("files");
-    let count = crate::launch::extract_cab(&cab, &unpacked)?;
+    let count = crate::launch::extract_cab(&cab, &unpacked, cancel)?;
     // 압축 안에는 Microsoft.WebView2.FixedVersionRuntime.<버전>.x64 폴더가 하나 들어 있다.
     let root = find_browser_root(&unpacked).ok_or("압축을 풀었지만 msedgewebview2.exe가 없습니다")?;
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("폴더를 만들지 못했습니다: {e}"))?;
+    }
+    // 여기까지 와서 취소하면 받은 런타임을 자리에 두지 않는다.
+    if cancel.load(Ordering::SeqCst) {
+        return Err(CANCELLED.into());
     }
     let _ = std::fs::remove_dir_all(target);
     std::fs::rename(&root, target).map_err(|e| format!("런타임 폴더를 옮기지 못했습니다: {e}"))?;
@@ -209,11 +230,14 @@ fn find_browser_root(dir: &Path) -> Option<PathBuf> {
         .find(|path| path.join(BROWSER_EXE).is_file())
 }
 
-fn sha256_file(path: &Path) -> Result<String, String> {
+fn sha256_file(path: &Path, cancel: &AtomicBool) -> Result<String, String> {
     let mut file = File::open(path).map_err(|e| format!("받은 파일을 열지 못했습니다: {e}"))?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
     loop {
+        if cancel.load(Ordering::SeqCst) {
+            return Err(CANCELLED.into());
+        }
         let n = file.read(&mut buf).map_err(|e| format!("받은 파일을 읽지 못했습니다: {e}"))?;
         if n == 0 {
             break;
@@ -233,11 +257,41 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("abc.txt");
         std::fs::write(&file, b"abc").unwrap();
+        let cancel = AtomicBool::new(false);
         assert_eq!(
-            sha256_file(&file).unwrap(),
+            sha256_file(&file, &cancel).unwrap(),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hashing_stops_when_cancelled() {
+        let dir = std::env::temp_dir().join("poe2-launcher-test-sha-cancel");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("abc.txt");
+        std::fs::write(&file, b"abc").unwrap();
+        let cancel = AtomicBool::new(true);
+        assert_eq!(sha256_file(&file, &cancel).unwrap_err(), CANCELLED);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn progress_text_shows_size_and_percent() {
+        const MB: u64 = 1024 * 1024;
+        assert!(progress_text(208 * MB, Some(416 * MB)).contains("208 / 416 MB (50%)"));
+        assert!(progress_text(0, Some(416 * MB)).contains("0 / 416 MB (0%)"));
+        // 전체 크기를 모르거나 0이면 받은 크기만 보여 준다.
+        assert!(progress_text(100 * MB, None).contains("\n100 MB\n"));
+        assert!(progress_text(100 * MB, Some(0)).contains("\n100 MB\n"));
+    }
+
+    #[test]
+    fn prepare_lock_allows_one_holder_at_a_time() {
+        let first = PrepareLock::acquire().expect("처음에는 잡힌다");
+        assert!(PrepareLock::acquire().is_none(), "잡혀 있는 동안에는 못 잡는다");
+        drop(first);
+        assert!(PrepareLock::acquire().is_some(), "놓은 뒤에는 다시 잡힌다");
     }
 
     #[test]
@@ -260,14 +314,18 @@ impl PrepareLock {
 
     fn acquire() -> Option<Self> {
         use windows_sys::Win32::{
-            Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS},
+            Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS},
             System::Threading::CreateMutexW,
         };
         let name: Vec<u16> = Self::NAME.encode_utf16().chain(Some(0)).collect();
         unsafe {
             let handle = CreateMutexW(std::ptr::null(), 1, name.as_ptr());
             if handle.is_null() {
-                // 뮤텍스를 못 만들면 막지 않고 진행한다(받기 자체는 할 수 있으므로).
+                // 관리자 권한으로 실행된 다른 런처가 잡고 있으면 열 권한이 없어 실패한다. 이때도 준비 중인 것이다.
+                if GetLastError() == ERROR_ACCESS_DENIED {
+                    return None;
+                }
+                // 그 밖의 이유로 못 만들면 막지 않고 진행한다(받기 자체는 할 수 있으므로).
                 return Some(Self(handle));
             }
             if GetLastError() == ERROR_ALREADY_EXISTS {

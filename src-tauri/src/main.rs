@@ -413,6 +413,10 @@ fn prepare(identifier: &str) {
         webview2::Runtime::Installed(version) => format!("설치된 런타임 {version}"),
         webview2::Runtime::Fixed(folder) => format!("고정 버전({})", folder.display()),
         webview2::Runtime::Missing(reason) => format!("없음 - {reason}"),
+        webview2::Runtime::Cancelled => {
+            log("WebView2가 없어 화면을 띄울 수 없으므로 끝냅니다.");
+            std::process::exit(0);
+        }
         webview2::Runtime::Busy => {
             log("다른 런처 프로세스가 WebView2를 준비하고 있어 이 프로세스는 끝냅니다.");
             std::process::exit(0);

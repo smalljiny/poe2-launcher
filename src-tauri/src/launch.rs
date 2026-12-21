@@ -103,22 +103,22 @@ pub fn ask_yes_no(title: &str, text: &str) -> bool {
 /// 알림 창.
 pub fn show_info(title: &str, text: &str) {
     use std::{ffi::OsStr, os::windows::ffi::OsStrExt, ptr};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION, MB_OK, MB_TOPMOST};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MB_TOPMOST};
     let wide = |s: &str| OsStr::new(s).encode_wide().chain(Some(0)).collect::<Vec<u16>>();
     let (text, title) = (wide(text), wide(title));
     unsafe {
-        MessageBoxW(ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
+        MessageBoxW(ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
     }
 }
 
 /// 오류 안내 창.
 pub fn show_error(title: &str, text: &str) {
     use std::{ffi::OsStr, os::windows::ffi::OsStrExt, ptr};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK, MB_TOPMOST};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MB_TOPMOST};
     let wide = |s: &str| OsStr::new(s).encode_wide().chain(Some(0)).collect::<Vec<u16>>();
     let (text, title) = (wide(text), wide(title));
     unsafe {
-        MessageBoxW(ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR | MB_TOPMOST);
+        MessageBoxW(ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
     }
 }
 
@@ -142,9 +142,10 @@ pub fn download_file(
 ) -> Result<(), String> {
     use std::{ffi::OsStr, io::Write, os::windows::ffi::OsStrExt, ptr, sync::atomic::Ordering};
     use windows_sys::Win32::Networking::WinInet::{
-        HttpQueryInfoW, InternetCloseHandle, InternetOpenUrlW, InternetOpenW, InternetReadFile,
+        HttpQueryInfoW, InternetCloseHandle, InternetOpenUrlW, InternetOpenW, InternetReadFile, InternetSetOptionW,
         HTTP_QUERY_CONTENT_LENGTH, HTTP_QUERY_FLAG_NUMBER, HTTP_QUERY_FLAG_NUMBER64, HTTP_QUERY_STATUS_CODE,
         INTERNET_FLAG_NO_CACHE_WRITE, INTERNET_FLAG_NO_UI, INTERNET_FLAG_RELOAD, INTERNET_OPEN_TYPE_PRECONFIG,
+        INTERNET_OPTION_CONNECT_TIMEOUT, INTERNET_OPTION_RECEIVE_TIMEOUT,
     };
 
     /// 함수가 어떻게 끝나든 WinINet 핸들을 닫는다.
@@ -165,6 +166,11 @@ pub fn download_file(
     });
     if session.0.is_null() {
         return Err(format!("인터넷 연결을 준비하지 못했습니다({})", last_error()));
+    }
+    // 응답이 멈추면 기본값(분 단위)까지 기다리지 않고 끝낸다. 취소도 읽기 한 번이 끝나야 반영되므로 짧게 둔다.
+    const TIMEOUT_MS: u32 = 15_000;
+    for option in [INTERNET_OPTION_CONNECT_TIMEOUT, INTERNET_OPTION_RECEIVE_TIMEOUT] {
+        unsafe { InternetSetOptionW(session.0, option, (&TIMEOUT_MS as *const u32).cast(), 4) };
     }
     let url_w = wide(url);
     let flags = INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_NO_UI;
@@ -191,15 +197,26 @@ pub fn download_file(
         .or_else(|| query_number(HTTP_QUERY_CONTENT_LENGTH, false))
         .filter(|&n| n > 0);
 
+    /// 끝까지 받지 못하면(오류, 취소) 받던 파일을 지운다. file보다 먼저 만들어 file이 먼저 닫히게 한다.
+    struct RemoveUnlessDone<'a> {
+        path: &'a Path,
+        done: bool,
+    }
+    impl Drop for RemoveUnlessDone<'_> {
+        fn drop(&mut self) {
+            if !self.done {
+                let _ = std::fs::remove_file(self.path);
+            }
+        }
+    }
     let _ = std::fs::remove_file(target);
+    let mut cleanup = RemoveUnlessDone { path: target, done: false };
     let mut file = std::fs::File::create(target).map_err(|e| format!("파일을 만들지 못했습니다: {e}"))?;
     let mut buf = vec![0u8; 256 * 1024];
     let mut received = 0u64;
     progress(0, total);
     loop {
         if cancel.load(Ordering::SeqCst) {
-            drop(file);
-            let _ = std::fs::remove_file(target);
             return Err("내려받기를 취소했습니다".into());
         }
         let mut read = 0u32;
@@ -223,22 +240,25 @@ pub fn download_file(
     if received < 1_000_000 {
         return Err(format!("받은 파일이 너무 작습니다({received}바이트)"));
     }
+    cleanup.done = true;
     Ok(())
 }
 
 /// .cab 압축을 dest 아래에 푼다(setupapi 사용, Wine에도 있음). 푼 파일 수를 돌려준다.
-pub fn extract_cab(cab: &Path, dest: &Path) -> Result<usize, String> {
+/// cancel이 켜지면 다음 파일로 넘어가기 전에 멈춘다.
+pub fn extract_cab(cab: &Path, dest: &Path, cancel: &std::sync::atomic::AtomicBool) -> Result<usize, String> {
     use std::{
         ffi::{c_void, OsStr, OsString},
         os::windows::ffi::{OsStrExt, OsStringExt},
     };
     use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
-        SetupIterateCabinetW, FILEOP_DOIT, FILEOP_SKIP, FILE_IN_CABINET_INFO_W,
+        SetupIterateCabinetW, FILEOP_ABORT, FILEOP_DOIT, FILEOP_SKIP, FILE_IN_CABINET_INFO_W,
         SPFILENOTIFY_FILEEXTRACTED, SPFILENOTIFY_FILEINCABINET,
     };
 
     struct State {
         dest: PathBuf,
+        cancel: *const std::sync::atomic::AtomicBool,
         count: usize,
         error: Option<String>,
     }
@@ -256,6 +276,10 @@ pub fn extract_cab(cab: &Path, dest: &Path) -> Result<usize, String> {
         let state = &mut *(context as *mut State);
         match notification {
             SPFILENOTIFY_FILEINCABINET => {
+                if (*state.cancel).load(std::sync::atomic::Ordering::SeqCst) {
+                    state.error = Some("압축 풀기를 취소했습니다".into());
+                    return FILEOP_ABORT;
+                }
                 let info = &mut *(param1 as *mut FILE_IN_CABINET_INFO_W);
                 let name = PathBuf::from(wide_to_string(info.NameInCabinet));
                 // 압축 안 경로가 dest 밖을 가리키지 못하게 한다.
@@ -286,7 +310,7 @@ pub fn extract_cab(cab: &Path, dest: &Path) -> Result<usize, String> {
 
     std::fs::create_dir_all(dest).map_err(|e| format!("폴더를 만들지 못했습니다: {e}"))?;
     let cab_w: Vec<u16> = OsStr::new(cab.as_os_str()).encode_wide().chain(Some(0)).collect();
-    let mut state = State { dest: dest.to_path_buf(), count: 0, error: None };
+    let mut state = State { dest: dest.to_path_buf(), cancel, count: 0, error: None };
     let ok = unsafe {
         SetupIterateCabinetW(cab_w.as_ptr(), 0, Some(callback), &mut state as *mut State as *const c_void)
     };
