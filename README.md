@@ -1,7 +1,7 @@
 # POE2 카카오 런처 시제품
 
 카카오 스타터와 브라우저 없이 POE2(카카오)를 실행하는 가벼운 Tauri 런처 시제품입니다.
-실행하면 로그인과 게임 시작을 자동으로 진행하고, 사용자는 UAC 확인만 누르면 됩니다(Windows에서 확인).
+실행하면 로그인과 게임 시작을 자동으로 진행하고, Windows에서는 UAC 확인만 누르면 되고, 스팀덱(Proton)에서도 동작을 확인했습니다.
 
 ## 사용법
 
@@ -45,11 +45,26 @@ cargo run                             # 개발 실행(콘솔에도 로그 출력
 cargo build --release                 # target\release\poe2-launcher-poc.exe
 ```
 
-## 스팀덱 시험 (미확인)
+## 스팀덱 (SteamOS, 확인됨)
 
-1. `cargo build --release`로 만든 exe를 스팀덱으로 옮겨 비 Steam 게임으로 추가하고 Proton을 지정합니다.
-2. Proton 프리픽스에 WebView2 런타임이 없으면 창이 뜨지 않습니다. 이 경우 로그와 함께 결과를 기록합니다.
-3. 로그는 `compatdata/<appid>/pfx/drive_c/users/steamuser/AppData/Local/local.poe2-launcher-poc/logs/poc.log`에 있습니다.
+Proton Experimental에서 로그인부터 게임 실행까지 확인했습니다.
+
+1. Windows에서 `cargo build --release`로 만든 exe와 [WebView2 고정 버전](https://developer.microsoft.com/microsoft-edge/webview2/)(x64 `.cab`, 압축 해제)을 한 폴더에 둡니다.
+   ```
+   /home/deck/Applications/poe2-launcher-steamdeck/
+     poe2-launcher-poc.exe
+     webview2/            ← msedgewebview2.exe가 바로 들어 있는 폴더
+   ```
+2. 데스크톱 모드에서 exe를 비 Steam 게임으로 추가하고(파일 관리자 우클릭 → Add to Steam), 속성 → 호환성에서 **Proton Experimental**을 지정합니다.
+3. 속성 → 실행 옵션:
+   ```
+   WEBVIEW2_BROWSER_EXECUTABLE_FOLDER='Z:\home\deck\Applications\poe2-launcher-steamdeck\webview2' %command%
+   ```
+   Proton 환경에는 WebView2가 없어서, 지정하지 않으면 "could not find the WebView2 Runtime"으로 끝납니다.
+4. 실행해서 로그인합니다. 새 기기라 카카오 로그인과 본인 확인이 한 번 필요합니다.
+5. 같은 Proton 환경에 게임이 없으면 공식 설치 프로그램을 받아 실행할지 묻습니다. 기본 경로로 설치하고, 게임 데이터를 받은 뒤 런처를 다시 실행합니다.
+
+로그: `~/.local/share/Steam/steamapps/compatdata/<appid>/pfx/drive_c/users/steamuser/AppData/Local/local.poe2-launcher-poc/logs/poc.log`
 
 ## 참고
 
