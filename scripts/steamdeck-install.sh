@@ -3,6 +3,8 @@
 #
 # 1. 최신 릴리스의 poe2-launcher.exe를 받아 SHA-256을 확인하고 설치 폴더에 둔다.
 # 2. Microsoft WebView2 고정 버전을 받아 SHA-256을 확인하고 설치 폴더의 webview2에 푼다.
+#    cab을 풀 도구(bsdtar, cabextract, 7z)가 없으면(SteamOS 기본 상태) 이 단계를 건너뛰고,
+#    런처가 처음 실행할 때 스스로 받아 두는 폴더를 5에서 가리킨다.
 # 3. Steam 설정 파일(shortcuts.vdf, config.vdf)을 백업한다.
 # 4. 비 Steam 게임으로 등록하고 Proton Experimental을 지정한다.
 # 5. 실행 옵션에 WEBVIEW2_BROWSER_EXECUTABLE_FOLDER를 넣는다.
@@ -28,11 +30,14 @@ STEAM_ROOT="${STEAM_ROOT:-$HOME/.local/share/Steam}"
 WEBVIEW2_VERSION="159.0.4402.72"
 WEBVIEW2_URL="https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/79919857-ef64-47b5-8809-78bb08e2e537/Microsoft.WebView2.FixedVersionRuntime.159.0.4402.72.x64.cab"
 WEBVIEW2_SHA256="6b8a580170cdf6e49d984178564ab298d95069d57165627f623da4b5a2d80192"
+# 런처가 WebView2를 스스로 받아 두는 곳(Proton 환경 안, 사용자 이름은 항상 steamuser).
+# 런처는 이 폴더가 비어 있으면 실행 옵션을 무시하고 받기부터 하므로, 처음부터 여기를 가리켜도 된다.
+LAUNCHER_WEBVIEW2_DIR="C:\\users\\steamuser\\AppData\\Local\\io.github.smalljiny.poe2-launcher\\webview2\\$WEBVIEW2_VERSION"
 
 say() { printf '\n==> %s\n' "$*"; }
 fail() { printf '\n오류: %s\n' "$*" >&2; exit 1; }
 
-for cmd in curl sha256sum python3 bsdtar; do
+for cmd in curl sha256sum python3; do
   command -v "$cmd" >/dev/null 2>&1 || fail "$cmd 명령이 없습니다."
 done
 case "$INSTALL_DIR" in
@@ -59,28 +64,51 @@ curl -fsSL -o "$work/poe2-launcher.exe.sha256" "$base/poe2-launcher.exe.sha256"
 install -m 0755 "$work/poe2-launcher.exe" "$INSTALL_DIR/poe2-launcher.exe"
 echo "설치: $INSTALL_DIR/poe2-launcher.exe ($(cut -d' ' -f1 "$work/poe2-launcher.exe.sha256"))"
 
+# cab 압축을 $1(파일)에서 $2(폴더)로 푼다. 쓸 수 있는 도구가 없으면 실패를 돌려준다.
+extract_cab() {
+  if command -v bsdtar >/dev/null 2>&1; then
+    bsdtar -xf "$1" -C "$2"
+  elif command -v cabextract >/dev/null 2>&1; then
+    cabextract -q -d "$2" "$1"
+  elif command -v 7z >/dev/null 2>&1; then
+    7z x -y -bd -o"$2" "$1" >/dev/null
+  else
+    return 1
+  fi
+}
+has_cab_tool() {
+  command -v bsdtar >/dev/null 2>&1 || command -v cabextract >/dev/null 2>&1 || command -v 7z >/dev/null 2>&1
+}
+
 say "2/5 WebView2 고정 버전 $WEBVIEW2_VERSION"
 webview_dir="$INSTALL_DIR/webview2"
 version_file="$webview_dir/.poe2-launcher-version"
 if [ -f "$webview_dir/msedgewebview2.exe" ] && [ "$(cat "$version_file" 2>/dev/null)" = "$WEBVIEW2_VERSION" ]; then
   echo "이미 있습니다: $webview_dir"
+  webview_windows="Z:$(printf %s "$webview_dir" | tr / '\\')"
+elif ! has_cab_tool; then
+  echo "cab 압축을 풀 도구(bsdtar, cabextract, 7z)가 없어 여기서는 받지 않습니다."
+  echo "런처를 처음 실행하면 WebView2(약 417MB)를 진행률 창과 함께 받아 아래 폴더에 둡니다."
+  webview_windows="$LAUNCHER_WEBVIEW2_DIR"
 else
   echo "약 417MB를 내려받습니다(압축을 풀면 약 940MB)."
   curl -fL --progress-bar -o "$work/webview2.cab" "$WEBVIEW2_URL"
   echo "$WEBVIEW2_SHA256  $work/webview2.cab" | sha256sum --check --quiet \
     || fail "WebView2 파일의 SHA-256이 다릅니다."
   mkdir -p "$work/webview2"
-  bsdtar -xf "$work/webview2.cab" -C "$work/webview2"
+  extract_cab "$work/webview2.cab" "$work/webview2" || fail "WebView2 압축을 풀지 못했습니다."
   root="$(dirname "$(find "$work/webview2" -maxdepth 2 -name msedgewebview2.exe -print -quit)")"
   [ -f "$root/msedgewebview2.exe" ] || fail "압축을 풀었지만 msedgewebview2.exe가 없습니다."
   rm -rf "$webview_dir"
   mv "$root" "$webview_dir"
   echo "$WEBVIEW2_VERSION" > "$version_file"
   echo "설치: $webview_dir"
+  webview_windows="Z:$(printf %s "$webview_dir" | tr / '\\')"
 fi
+echo "실행 옵션에 넣을 WebView2 폴더: $webview_windows"
 
 say "3/5 ~ 5/5 Steam 등록, $PROTON 지정, 실행 옵션"
-python3 - "$STEAM_ROOT" "$INSTALL_DIR/poe2-launcher.exe" "$webview_dir" "$APP_NAME" "$PROTON" "${POE2_STEAM_USER:-}" <<'PY'
+python3 - "$STEAM_ROOT" "$INSTALL_DIR/poe2-launcher.exe" "$webview_windows" "$APP_NAME" "$PROTON" "${POE2_STEAM_USER:-}" <<'PY'
 import os
 import shutil
 import struct
@@ -88,7 +116,7 @@ import sys
 import time
 import zlib
 
-steam_root, exe_path, webview_dir, app_name, proton, wanted_user = sys.argv[1:7]
+steam_root, exe_path, webview_windows, app_name, proton, wanted_user = sys.argv[1:7]
 stamp = time.strftime("%Y%m%d-%H%M%S")
 
 
@@ -342,7 +370,6 @@ if shortcuts is None:
 
 exe_quoted = f'"{exe_path}"'
 start_dir = f'"{os.path.dirname(exe_path)}/"'
-webview_windows = "Z:" + webview_dir.replace("/", "\\")
 launch_options = f"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER='{webview_windows}' %command%"
 
 entry = None

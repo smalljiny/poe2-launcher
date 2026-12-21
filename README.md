@@ -88,8 +88,8 @@ Proton Experimental에서 로그인부터 게임 실행까지 정상 동작을 �
 
 | | A. 바이너리를 받아 직접 설정 | B. 설치 스크립트 |
 |---|---|---|
-| 하는 일 | Release에서 exe를 받고, Steam 등록과 Proton 지정을 직접 함 | 스크립트가 exe·WebView2를 받고, Steam 등록, Proton 지정, 실행 옵션까지 함 |
-| WebView2 | 런처가 처음 실행할 때 내려받음(진행률 창) | 스크립트가 미리 받아 둠 |
+| 하는 일 | Release에서 exe를 받고, Steam 등록과 Proton 지정을 직접 함 | 스크립트가 exe를 받고, Steam 등록, Proton 지정, 실행 옵션까지 함 |
+| WebView2 | 런처가 처음 실행할 때 내려받음(진행률 창) | 압축 도구가 있으면 스크립트가 미리 받아 둠, 없으면 A와 같이 런처가 받음 |
 | Steam 설정 파일 | 건드리지 않음 | `shortcuts.vdf`, `config.vdf`를 백업한 뒤 고침 |
 | 알맞은 경우 | Steam 설정 파일을 건드리고 싶지 않을 때 | 한 번에 끝내고 싶을 때 |
 
@@ -112,9 +112,10 @@ Proton Experimental에서 로그인부터 게임 실행까지 정상 동작을 �
 
 1. 최신 릴리스의 `poe2-launcher.exe`를 받아 SHA-256을 확인하고 설치 폴더에 둡니다.
 2. WebView2 고정 버전을 받아 SHA-256을 확인하고 설치 폴더의 `webview2`에 풉니다(런처와 같은 주소·해시).
+   cab 압축을 풀 도구(`bsdtar`, `cabextract`, `7z`)가 없으면(**SteamOS 기본 상태**) 이 단계는 건너뜁니다. 이때는 런처가 처음 실행할 때 WebView2를 진행률 창과 함께 받아 두고, 5의 실행 옵션은 그 폴더(`C:\users\steamuser\AppData\Local\io.github.smalljiny.poe2-launcher\webview2\<버전>`)를 가리킵니다.
 3. Steam 설정 파일(`userdata/<계정>/config/shortcuts.vdf`, `config/config.vdf`)을 `*.poe2-launcher-backup-<시각>`으로 백업합니다.
 4. 비 Steam 게임 "POE2 Launcher"로 등록하고 **Proton Experimental**을 지정합니다.
-5. 실행 옵션에 `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER`를 넣습니다. 경로는 설치 폴더에 맞춰 자동으로 만듭니다.
+5. 실행 옵션에 `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER`를 넣습니다. 경로는 2의 결과에 맞춰 자동으로 만듭니다. 런처는 이 폴더가 비어 있으면 설정을 무시하고 WebView2를 받습니다.
 
 이미 등록되어 있으면 같은 항목의 경로와 실행 옵션만 갱신하므로, 새 버전으로 올릴 때도 다시 실행하면 됩니다.
 

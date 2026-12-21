@@ -265,6 +265,17 @@ mod tests {
         assert!(script.contains(&format!("WEBVIEW2_VERSION=\"{FIXED_VERSION}\"")), "버전");
         assert!(script.contains(&format!("WEBVIEW2_URL=\"{FIXED_URL}\"")), "주소");
         assert!(script.contains(&format!("WEBVIEW2_SHA256=\"{FIXED_SHA256}\"")), "SHA-256");
+        // 스크립트가 가리키는 "런처가 받아 두는 폴더"도 앱 식별자(데이터 폴더 이름)와 같아야 한다.
+        let conf = include_str!("../tauri.conf.json");
+        let identifier = conf
+            .split("\"identifier\":")
+            .nth(1)
+            .and_then(|rest| rest.split('"').nth(1))
+            .expect("tauri.conf.json의 identifier");
+        assert!(
+            script.contains(&format!(r"AppData\\Local\\{identifier}\\webview2\\")),
+            "런처 데이터 폴더({identifier})"
+        );
     }
 
     #[test]
