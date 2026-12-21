@@ -1,6 +1,6 @@
 # POE2 카카오 런처
 
-카카오 스타터와 브라우저 없이 POE2(카카오)를 실행하는 가벼운 Tauri 런처입니다(실행 파일 약 3MB, 게임 중에는 상주하지 않음).
+카카오 스타터와 브라우저 없이 POE2(카카오)를 실행하는 가벼운 Tauri 런처입니다(실행 파일 약 4MB, 게임 중에는 상주하지 않음).
 실행하면 로그인과 게임 시작을 자동으로 진행합니다. Windows에서는 UAC 확인만 누르면 되고, 스팀덱(Proton)에서도 동작을 확인했습니다.
 
 ## 사용법
@@ -51,15 +51,42 @@ cargo build --release                 # target\release\poe2-launcher.exe
 
 Proton Experimental에서 로그인부터 게임 실행까지 확인했습니다.
 
-1. Windows에서 `cargo build --release`로 만든 `poe2-launcher.exe` 하나를 스팀덱의 고정된 위치(예: `/home/deck/Applications/poe2-launcher/`)에 둡니다.
+### 필요한 저장 공간
+
+| 항목 | 내려받는 크기 | 설치 후 크기 | 위치 |
+|---|---|---|---|
+| 런처 (`poe2-launcher.exe`) | 약 4MB | 약 4MB | 직접 둔 폴더 |
+| WebView2 고정 버전 (로그인 화면 표시용, 처음 한 번) | 약 417MB | 약 940MB | Proton 환경 안 앱 데이터 폴더 |
+| POE2 설치 프로그램 (`PathOfExile2_Setup.exe`) | 약 7MB | — | 임시 폴더 |
+| **POE2 게임 본체** | 설치 후 POE2_Launcher가 받음 | **약 190GB** (개발 PC 실측, 대부분 `Content.ggpk`) | Proton 환경 안 `C:\Daum Games\Path of Exile2` |
+
+- 저장 공간 대부분은 **게임 본체**가 차지합니다. WebView2는 1GB 안쪽입니다.
+- 게임 본체 크기는 개발 PC에 설치된 폴더를 잰 값입니다. 패치가 쌓이면 `Content.ggpk`가 커지므로, 새로 설치하면 이보다 작을 수 있습니다.
+- WebView2와 게임은 모두 이 Steam 항목의 Proton 환경(`~/.local/share/Steam/steamapps/compatdata/<appid>/`) 안에 저장됩니다. 이 폴더는 **내장 저장소**에 있으니 여유 공간을 먼저 확인하세요.
+
+### 설치 순서
+
+1. Windows에서 `cargo build --release`로 만든 `poe2-launcher.exe` 하나를 스팀덱의 고정된 위치에 둡니다. 이 문서에서는 `/home/deck/Applications/poe2-launcher/`를 예로 듭니다.
 2. 데스크톱 모드에서 exe를 비 Steam 게임으로 추가하고(파일 관리자 우클릭 → Add to Steam), 속성 → 호환성에서 **Proton Experimental**을 지정합니다.
 3. 실행합니다. Proton 환경에는 WebView2가 없으므로 처음 한 번 **WebView2 고정 버전을 받을지** 묻습니다.
    "예"를 누르면 Microsoft 공식 고정 버전(약 417MB, 압축 해제 후 약 940MB)을 받아 SHA-256을 확인하고 앱 데이터 폴더(`…/AppData/Local/io.github.smalljiny.poe2-launcher/webview2/<버전>`)에 풉니다. 받는 동안에는 창이 보이지 않습니다.
 4. 로그인합니다. 새 기기라 카카오 로그인과 본인 확인이 한 번 필요합니다.
 5. 같은 Proton 환경에 게임이 없으면 공식 설치 프로그램을 받아 실행할지 묻습니다. 기본 경로로 설치하고, 게임 데이터를 받은 뒤 런처를 다시 실행합니다.
 
+### WebView2를 직접 지정하는 방법 (선택)
+
+자동으로 받지 않고 WebView2 고정 버전 폴더를 직접 둘 수도 있습니다. [Microsoft WebView2 다운로드 페이지](https://developer.microsoft.com/microsoft-edge/webview2/)에서 Fixed Version x64 `.cab`을 받아 풀고, `msedgewebview2.exe`가 바로 들어 있는 폴더를 지정합니다.
+
+- **exe 옆에 두기:** exe와 같은 폴더에 `webview2` 폴더를 두면 따로 설정하지 않아도 씁니다.
+- **실행 옵션으로 지정:** Steam 항목 속성 → 일반 → 실행 옵션에 넣습니다.
+  ```
+  WEBVIEW2_BROWSER_EXECUTABLE_FOLDER='Z:\home\deck\Applications\poe2-launcher-steamdeck\webview2' %command%
+  ```
+  > **경로는 예시입니다.** `\home\deck\Applications\poe2-launcher-steamdeck\` 부분을 **실제로 런처와 `webview2` 폴더를 둔 경로**로 바꿔야 합니다. 리눅스 경로의 `/`를 `\`로 바꾸고 앞에 `Z:`를 붙입니다.
+  > 예) 런처를 `/home/deck/Games/poe2/`에 두었다면 `Z:\home\deck\Games\poe2\webview2`
+
 WebView2는 이 순서로 찾습니다: 환경변수 `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` → 설치된 런타임 → exe 옆 `webview2` 폴더 → 받아 둔 고정 버전 → (없으면) 내려받기.
-예전처럼 실행 옵션으로 폴더를 지정해 둔 경우에도 그대로 동작합니다. Windows에서 이 경로를 시험하려면 `POE2_WEBVIEW2_FIXED`를 설정합니다.
+Windows에서 이 경로를 시험하려면 `POE2_WEBVIEW2_FIXED`를 설정합니다.
 
 로그: `~/.local/share/Steam/steamapps/compatdata/<appid>/pfx/drive_c/users/steamuser/AppData/Local/io.github.smalljiny.poe2-launcher/logs/launcher.log`
 
