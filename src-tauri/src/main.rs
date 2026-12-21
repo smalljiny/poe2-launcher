@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod launch;
+mod progress;
 mod webview2;
 
 use std::{
@@ -407,11 +408,19 @@ fn prepare(identifier: &str) {
     if let Some(result) = migrated {
         log(&result);
     }
-    let runtime = match webview2::ensure(&data_dir, &log) {
+    let runtime = match webview2::ensure(&data_dir, log) {
         webview2::Runtime::FromEnv(folder) => format!("환경변수로 지정된 고정 버전({folder})"),
         webview2::Runtime::Installed(version) => format!("설치된 런타임 {version}"),
         webview2::Runtime::Fixed(folder) => format!("고정 버전({})", folder.display()),
         webview2::Runtime::Missing(reason) => format!("없음 - {reason}"),
+        webview2::Runtime::Cancelled => {
+            log("WebView2가 없어 화면을 띄울 수 없으므로 끝냅니다.");
+            std::process::exit(0);
+        }
+        webview2::Runtime::Busy => {
+            log("다른 런처 프로세스가 WebView2를 준비하고 있어 이 프로세스는 끝냅니다.");
+            std::process::exit(0);
+        }
     };
     log(&format!("WebView2: {runtime}"));
 }
