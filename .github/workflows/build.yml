@@ -1,0 +1,94 @@
+name: build
+
+on:
+  push:
+    branches: [main, develop]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: src-tauri
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Checksum
+        run: |
+          cp target/release/poe2-launcher.exe ../poe2-launcher.exe
+          cd ..
+          sha256sum poe2-launcher.exe | tee poe2-launcher.exe.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: poe2-launcher-${{ github.sha }}
+          path: |
+            poe2-launcher.exe
+            poe2-launcher.exe.sha256
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: poe2-launcher-${{ github.sha }}
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # actions/checkout은 태그를 가벼운 태그로 받으므로, 태그 메시지를 쓰려고 다시 받는다.
+          git fetch --force origin "refs/tags/${TAG}:refs/tags/${TAG}"
+          sha256sum --check poe2-launcher.exe.sha256
+          hash=$(cut -d' ' -f1 poe2-launcher.exe.sha256)
+          {
+            git tag -l --format='%(contents)' "$TAG" | sed '/-----BEGIN PGP SIGNATURE-----/,$d'
+            echo
+            echo "## 파일 확인 (SHA-256)"
+            echo
+            echo '| 파일 | SHA-256 |'
+            echo '|---|---|'
+            echo "| \`poe2-launcher.exe\` | \`${hash}\` |"
+            echo
+            echo '받은 파일의 해시가 위 값과 같은지 확인하세요.'
+            echo
+            echo '- Windows PowerShell: `Get-FileHash .\poe2-launcher.exe -Algorithm SHA256`'
+            echo '- SteamOS/Linux: `sha256sum poe2-launcher.exe`'
+            echo
+            echo "이 파일은 GitHub Actions에서 \`${GITHUB_SHA}\` 커밋으로 빌드했습니다: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          } > notes.md
+          cat notes.md
+          gh release create "$TAG" poe2-launcher.exe poe2-launcher.exe.sha256 \
+            --title "$TAG" --notes-file notes.md --verify-tag

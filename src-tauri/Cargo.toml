@@ -1,6 +1,6 @@
 [package]
 name = "poe2-launcher"
-version = "0.1.0"
+version = "0.2.0"
 description = "POE2 Kakao launcher"
 license = "MIT"
 edition = "2021"
@@ -13,6 +13,7 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 percent-encoding = "2"
 tauri-plugin-single-instance = "2"
+sha2 = "0.11"
 
 [profile.release]
 opt-level = "s"
@@ -23,7 +24,9 @@ panic = "abort"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
+  "Win32_Devices_DeviceAndDriverInstallation",
   "Win32_Foundation",
+  "Win32_Networking_WinInet",
   "Win32_System_Com",
   "Win32_System_Com_Urlmon",
   "Win32_System_Registry",
