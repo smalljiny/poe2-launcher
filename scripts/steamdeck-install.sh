@@ -340,13 +340,31 @@ else:
     if os.path.exists(login_path):
         with open(login_path, encoding="utf-8", errors="surrogateescape") as f:
             login = parse_text_vdf(f.read())
+        # loginusers.vdf에 있고 userdata에도 폴더가 있는 계정: (계정 번호, MostRecent, Timestamp)
+        known = []
         for steamid, info in child(login, "users", create=False) or []:
             if not isinstance(info, list) or not steamid.isdigit():
                 continue
-            recent = any(k.lower() == "mostrecent" and v == "1" for k, v in info)
             account = str(int(steamid) - 76561197960265728)
-            if recent and account in users:
-                user = account
+            if account not in users:
+                continue
+            values = {k.lower(): v for k, v in info if isinstance(v, str)}
+            stamp_value = values.get("timestamp", "0")
+            known.append((
+                account,
+                values.get("mostrecent") == "1",
+                int(stamp_value) if stamp_value.isdigit() else 0,
+            ))
+        # MostRecent 표시가 없는 Steam도 있으므로(Bazzite 등) 하나뿐이면 그 계정,
+        # 여럿이면 마지막으로 로그인한(Timestamp가 가장 큰) 계정을 고른다.
+        recent = [a for a, r, _ in known if r]
+        if len(recent) == 1:
+            user = recent[0]
+        elif len(known) == 1:
+            user = known[0][0]
+        elif known:
+            user = max(known, key=lambda k: k[2])[0]
+            print(f"Steam 계정이 여럿이라 마지막으로 로그인한 계정을 고릅니다. 다르면 POE2_STEAM_USER로 지정하세요.")
     if user is None:
         fail(f"Steam 계정이 여럿이라 고르지 못했습니다: {', '.join(users) or '없음'}. POE2_STEAM_USER=<번호>로 지정하세요.")
 print(f"Steam 계정 폴더: {user}")
