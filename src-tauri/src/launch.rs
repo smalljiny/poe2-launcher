@@ -162,13 +162,13 @@ mod registry {
 mod tests {
     use super::*;
 
-    const LINK: &str = "KakaogamesStarter://poe2%7Clive%7CPOE2_Launcher.exe%7CeyJhbGc.iOi-J9_x%7C26123456%7Cc1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/";
+    const LINK: &str = "KakaogamesStarter://poe2%7Clive%7CPOE2_Launcher.exe%7CeyJhbGc.iOi-J9_x%7C87654321%7C0123456789abcdef0123456789abcdef/";
 
     #[test]
     fn parses_link_and_builds_launcher_args() {
         let link = StarterLink::parse(LINK).unwrap();
         assert_eq!(link.execute, "POE2_Launcher.exe");
-        assert_eq!(link.launcher_args(), "-env=live --kakao eyJhbGc.iOi-J9_x 26123456");
+        assert_eq!(link.launcher_args(), "-env=live --kakao eyJhbGc.iOi-J9_x 87654321");
     }
 
     /// 이 PC의 설치 상태에 따라 달라지므로 직접 실행할 때만: cargo test -- --ignored --nocapture
