@@ -49,7 +49,7 @@ case "$INSTALL_DIR" in
 esac
 [ -d "$STEAM_ROOT/userdata" ] || fail "Steam 폴더를 찾지 못했습니다: $STEAM_ROOT (Steam을 한 번 실행해 로그인한 뒤 다시 시도하세요)"
 if pgrep -x steam >/dev/null 2>&1; then
-  fail "Steam이 실행 중입니다. Steam을 완전히 종료한 뒤 다시 실행하세요(Steam 메뉴 → 종료)."
+  fail "Steam이 실행 중입니다. Steam을 완전히 종료한 뒤 다시 실행하세요(데스크톱 모드의 Steam 메뉴 → 종료, 또는 터미널에서 steam -shutdown)."
 fi
 
 work="$(mktemp -d)"
@@ -69,7 +69,14 @@ extract_cab() {
   if command -v bsdtar >/dev/null 2>&1; then
     bsdtar -xf "$1" -C "$2"
   elif command -v cabextract >/dev/null 2>&1; then
-    cabextract -q -d "$2" "$1"
+    # cab 끝에 붙은 서명 때문에 "extra bytes at end of file" 경고가 나오지만 압축은 정상으로 풀린다.
+    if ! cabextract -q -d "$2" "$1" 2>"$2.log"; then
+      cat "$2.log" >&2
+      return 1
+    fi
+    if grep -qi "extra bytes" "$2.log"; then
+      echo "(cabextract가 cab 끝의 서명 데이터를 경고했지만 무시해도 됩니다.)"
+    fi
   elif command -v 7z >/dev/null 2>&1; then
     7z x -y -bd -o"$2" "$1" >/dev/null
   else

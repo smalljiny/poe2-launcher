@@ -121,7 +121,9 @@ Proton Experimental에서 로그인부터 게임 실행까지 정상 동작을 �
 
 **실행 방법 (Konsole)**
 
-1. **Steam을 완전히 종료합니다**(Steam 메뉴 → 종료). Steam이 켜져 있으면 스크립트가 멈춥니다. 켜져 있는 동안 설정 파일을 고치면 Steam이 종료하면서 덮어쓰기 때문입니다.
+1. **Steam을 완전히 종료합니다.** Steam이 켜져 있으면 스크립트가 멈춥니다. 켜져 있는 동안 설정 파일을 고치면 Steam이 종료하면서 덮어쓰기 때문입니다.
+   - 데스크톱 모드: Steam 메뉴 → 종료(Exit). 트레이 아이콘 우클릭 → Exit Steam도 됩니다.
+   - 게임 모드나 Bazzite처럼 Steam이 항상 떠 있는 환경: Konsole에서 `steam -shutdown`을 실행합니다. `pgrep -x steam`에 아무것도 나오지 않으면 꺼진 것입니다. 끝난 뒤에는 데스크톱 모드에서 Steam을 다시 실행하거나 게임 모드로 돌아갑니다.
 2. 스크립트를 받아 **내용을 확인한 뒤** 실행합니다.
    ```
    curl -fsSLO https://raw.githubusercontent.com/smalljiny/poe2-launcher/main/scripts/steamdeck-install.sh
@@ -143,6 +145,11 @@ POE2_INSTALL_DIR=/home/deck/Games/poe2 POE2_APP_NAME="POE2" bash steamdeck-insta
 | `POE2_PROTON` | `proton_experimental` | 호환성 도구 이름 |
 
 문제가 생기면 Steam을 끈 상태에서 백업 파일을 원래 이름으로 되돌리면 됩니다.
+백업은 실행할 때마다 하나씩 생깁니다. 정상 동작을 확인했다면 오래된 백업은 지워도 됩니다.
+```
+ls ~/.local/share/Steam/config/*.poe2-launcher-backup-* ~/.local/share/Steam/userdata/*/config/*.poe2-launcher-backup-*
+rm ~/.local/share/Steam/config/*.poe2-launcher-backup-* ~/.local/share/Steam/userdata/*/config/*.poe2-launcher-backup-*
+```
 
 ### WebView2를 직접 지정하는 방법 (선택)
 
