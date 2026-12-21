@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "poe2-launcher-poc",
+  "productName": "poe2-launcher",
   "version": "0.1.0",
-  "identifier": "local.poe2-launcher-poc",
+  "identifier": "io.github.smalljiny.poe2-launcher",
   "build": {
     "frontendDist": "../ui"
   },
