@@ -10,7 +10,7 @@
 
 - 실행하면 `https://pathofexile2.kakaogames.com/main`을 엽니다. 로그인 상태는 WebView 데이터 폴더에 남습니다.
 - 페이지 이동은 호스트와 경로만 로그에 남깁니다(쿼리는 남기지 않음).
-- 스타터 링크를 받으면 이동을 막고, 링크를 `gameCode|gameStatus|execute|token|userCode` 필드로 나눠 로그에 남깁니다.
+- 스타터 링크를 받으면 이동을 막고, 카카오 스타터 대신 `POE2_Launcher.exe -env=<gameStatus> --kakao <token> <userCode>`를 실행한 뒤 종료합니다. 링크는 필드별로 나눠 로그에 남기되
   `token`, `userCode`, 이름을 모르는 추가 필드는 길이와 앞 두 글자만 남깁니다. 창 제목도 "스타터 링크 수신됨"으로 바뀝니다.
 - 새 창(`window.open`, `target=_blank`)으로 열리는 스타터 링크는 주입 스크립트가 현재 창 이동으로 바꿔서 잡습니다.
 - 시작할 때 WebView2 버전과 Wine/Proton 흔적(환경변수, `Z:\proc`)을 로그에 남깁니다.

@@ -1,14 +1,17 @@
 // POE2 카카오 런처 시제품.
 // 카카오 POE2 홈페이지를 띄우고, 게임 시작 버튼이 여는 kakaogamesstarter:// 링크를
-// 가로채 그 내용을 로그에 남긴다. 게임은 아직 실행하지 않는다.
+// 가로채 카카오 스타터 대신 POE2_Launcher.exe를 직접 실행한 뒤 종료한다.
+// 환경변수 POE2_POC_DRY_RUN을 설정하면 실행하지 않고 로그만 남긴다.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod launch;
 
 use std::{
     fs::{File, OpenOptions},
     io::Write,
     path::Path,
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Mutex, OnceLock,
     },
     time::{SystemTime, UNIX_EPOCH},
@@ -86,13 +89,57 @@ fn starter_link_received(app: &AppHandle, via: &str, raw: &str) {
         "스타터 링크를 받았습니다({via}).\n{}",
         describe_starter_link(raw)
     ));
+    let link = match launch::StarterLink::parse(raw) {
+        Ok(link) => link,
+        Err(err) => {
+            log(&format!("스타터 링크를 해석하지 못했습니다: {err}"));
+            set_main_title(app, "스타터 링크 해석 실패 (로그 확인)");
+            return;
+        }
+    };
+    if std::env::var_os("POE2_POC_DRY_RUN").is_some() {
+        log("POE2_POC_DRY_RUN이 설정되어 있어 게임을 실행하지 않습니다.");
+        set_main_title(app, "스타터 링크 수신됨 - 실행 안 함 (DRY RUN)");
+        return;
+    }
+    // 페이지가 링크를 두 번 열 수 있으므로 한 번만 실행한다.
+    if LAUNCHING.swap(true, Ordering::SeqCst) {
+        log("이미 실행 중이라 이번 링크는 무시합니다.");
+        return;
+    }
     let app = app.clone();
-    // 이동 처리 콜백 안에서 창을 직접 바꾸지 않고 다른 스레드에 맡긴다.
+    // 이동 처리 콜백을 막지 않도록, 그리고 UAC 확인을 기다리는 동안 다른 스레드에서 실행한다.
     std::thread::spawn(move || {
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.set_title("POE2 런처 시제품 - 스타터 링크 수신됨 (로그 확인)");
+        set_main_title(&app, "게임 런처를 실행하는 중...");
+        let Some(dir) = launch::find_install_dir(&link.execute) else {
+            log(&format!("게임 폴더에서 {}을(를) 찾지 못했습니다.", link.execute));
+            set_main_title(&app, "게임 폴더를 찾지 못함 (로그 확인)");
+            LAUNCHING.store(false, Ordering::SeqCst);
+            return;
+        };
+        let exe = dir.join(&link.execute);
+        log(&format!("실행: {} -env={} --kakao <가림> <가림>", exe.display(), link.game_status));
+        match launch::shell_execute(&exe, &link.launcher_args(), &dir) {
+            Ok(()) => {
+                log("게임 런처를 실행했습니다. 런처 시제품을 종료합니다.");
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                app.exit(0);
+            }
+            Err(err) => {
+                log(&format!("게임 런처 실행 실패: {err}"));
+                set_main_title(&app, "게임 런처 실행 실패 (로그 확인)");
+                LAUNCHING.store(false, Ordering::SeqCst);
+            }
         }
     });
+}
+
+static LAUNCHING: AtomicBool = AtomicBool::new(false);
+
+fn set_main_title(app: &AppHandle, status: &str) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_title(&format!("POE2 런처 시제품 - {status}"));
+    }
 }
 
 /// 주입 스크립트가 보내는 진단 로그. 원격 페이지가 부르므로 길이를 제한하고,
