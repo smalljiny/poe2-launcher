@@ -66,7 +66,7 @@ Proton Experimental에서 로그인부터 게임 실행까지 확인했습니다
 
 ### 설치 순서
 
-1. Windows에서 `cargo build --release`로 만든 `poe2-launcher.exe` 하나를 스팀덱의 고정된 위치에 둡니다. 이 문서에서는 `/home/deck/Applications/poe2-launcher/`를 예로 듭니다.
+1. Windows에서 `cargo build --release`로 만든 `poe2-launcher.exe` 하나를 스팀덱의 고정된 위치에 둡니다. 이 문서에서는 `/home/deck/Applications/poe2-launcher-steamdeck/`를 예로 듭니다.
 2. 데스크톱 모드에서 exe를 비 Steam 게임으로 추가하고(파일 관리자 우클릭 → Add to Steam), 속성 → 호환성에서 **Proton Experimental**을 지정합니다.
 3. 실행합니다. Proton 환경에는 WebView2가 없으므로 처음 한 번 **WebView2 고정 버전을 받을지** 묻습니다.
    "예"를 누르면 Microsoft 공식 고정 버전(약 417MB, 압축 해제 후 약 940MB)을 받아 SHA-256을 확인하고 앱 데이터 폴더(`…/AppData/Local/io.github.smalljiny.poe2-launcher/webview2/<버전>`)에 풉니다. 받는 동안에는 창이 보이지 않습니다.
