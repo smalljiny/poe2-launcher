@@ -1,6 +1,6 @@
 [package]
 name = "poe2-launcher"
-version = "0.2.0"
+version = "0.3.0"
 description = "POE2 Kakao launcher"
 license = "MIT"
 edition = "2021"
