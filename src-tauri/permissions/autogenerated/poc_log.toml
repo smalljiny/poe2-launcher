@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-poc-log"
+description = "Enables the poc_log command without any pre-configured scope."
+commands.allow = ["poc_log"]
+
+[[permission]]
+identifier = "deny-poc-log"
+description = "Denies the poc_log command without any pre-configured scope."
+commands.deny = ["poc_log"]

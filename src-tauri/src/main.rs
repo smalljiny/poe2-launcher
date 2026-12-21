@@ -18,29 +18,7 @@ const STARTER_SCHEME: &str = "kakaogamesstarter";
 const FIELD_NAMES: [&str; 5] = ["gameCode", "gameStatus", "execute", "token", "userCode"];
 const SECRET_FIELDS: [&str; 2] = ["token", "userCode"];
 
-// on_navigation은 현재 창의 이동만 받는다. 페이지가 새 창(window.open, target=_blank)으로
-// 스타터 링크를 열면 놓치므로, 그 경우를 현재 창 이동으로 바꾼다.
-const INIT_SCRIPT: &str = r#"
-(() => {
-  const isStarter = (url) =>
-    typeof url === 'string' && url.trim().toLowerCase().startsWith('kakaogamesstarter:');
-  const open = window.open;
-  window.open = function (url, ...rest) {
-    if (isStarter(url)) {
-      window.location.href = url;
-      return null;
-    }
-    return open.call(window, url, ...rest);
-  };
-  document.addEventListener('click', (event) => {
-    const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
-    if (link && isStarter(link.getAttribute('href'))) {
-      event.preventDefault();
-      window.location.href = link.getAttribute('href');
-    }
-  }, true);
-})();
-"#;
+const INIT_SCRIPT: &str = include_str!("inject.js");
 
 static LOG: OnceLock<Mutex<File>> = OnceLock::new();
 
@@ -90,16 +68,45 @@ fn describe_starter_link(raw: &str) -> String {
     lines.join("\n")
 }
 
+fn is_starter_link(value: &str) -> bool {
+    value
+        .trim()
+        .get(..STARTER_SCHEME.len() + 1)
+        .is_some_and(|head| head.eq_ignore_ascii_case(&format!("{STARTER_SCHEME}:")))
+}
+
+fn starter_link_received(app: &AppHandle, via: &str, raw: &str) {
+    log(&format!(
+        "스타터 링크를 받았습니다({via}).\n{}",
+        describe_starter_link(raw)
+    ));
+    let app = app.clone();
+    // 이동 처리 콜백 안에서 창을 직접 바꾸지 않고 다른 스레드에 맡긴다.
+    std::thread::spawn(move || {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.set_title("POE2 런처 시제품 - 스타터 링크 수신됨 (로그 확인)");
+        }
+    });
+}
+
+/// 주입 스크립트가 보내는 진단 로그. 원격 페이지가 부르므로 길이를 제한하고,
+/// 스타터 링크가 섞여 오면 원문 대신 가린 내용을 남긴다.
+#[tauri::command]
+fn poc_log(app: AppHandle, kind: String, detail: String) {
+    let kind: String = kind.chars().take(32).collect();
+    let detail: String = detail.chars().take(2000).collect();
+    if is_starter_link(&detail) {
+        starter_link_received(&app, &format!("페이지 {kind}"), &detail);
+    } else if detail.to_ascii_lowercase().contains("kakaogamesstarter:") {
+        log(&format!("[페이지 {kind}] (스타터 링크가 섞인 값, {}자 - 생략)", detail.len()));
+    } else {
+        log(&format!("[페이지 {kind}] {detail}"));
+    }
+}
+
 fn on_navigation(app: &AppHandle, url: &Url) -> bool {
     if url.scheme().eq_ignore_ascii_case(STARTER_SCHEME) {
-        log(&format!("스타터 링크를 가로챘습니다.\n{}", describe_starter_link(url.as_str())));
-        let app = app.clone();
-        // 이동 처리 콜백 안에서 창을 직접 바꾸지 않고 다른 스레드에 맡긴다.
-        std::thread::spawn(move || {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.set_title("POE2 런처 시제품 - 스타터 링크 수신됨 (로그 확인)");
-            }
-        });
+        starter_link_received(app, "on_navigation", url.as_str());
         return false;
     }
     // 쿼리에 로그인 정보가 실릴 수 있으므로 주소의 호스트와 경로만 남긴다.
@@ -130,8 +137,25 @@ fn log_environment(app: &AppHandle) {
     }
 }
 
+/// 카카오 홈페이지는 화면이 좁으면 게임 시작 버튼이 없는 모바일 배치로 바뀐다.
+/// 창 너비가 이보다 좁으면(스팀덱 1280x800 등) 페이지를 축소해 PC 배치를 유지한다.
+const DESKTOP_LAYOUT_WIDTH: f64 = 1600.0;
+
+fn fit_zoom(window: &tauri::WebviewWindow) {
+    let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) else {
+        return;
+    };
+    let width = size.width as f64 / scale;
+    if width <= 0.0 {
+        return; // 최소화
+    }
+    let zoom = (width / DESKTOP_LAYOUT_WIDTH).min(1.0);
+    let _ = window.set_zoom(zoom);
+}
+
 fn main() {
     tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![poc_log])
         .setup(|app| {
             let log_dir = app.path().app_log_dir()?;
             std::fs::create_dir_all(&log_dir)?;
@@ -139,12 +163,20 @@ fn main() {
             log_environment(app.handle());
 
             let handle = app.handle().clone();
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(START_URL.parse()?))
-                .title("POE2 런처 시제품")
-                .inner_size(1280.0, 800.0)
-                .initialization_script(INIT_SCRIPT)
-                .on_navigation(move |url| on_navigation(&handle, url))
-                .build()?;
+            let window =
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::External(START_URL.parse()?))
+                    .title("POE2 런처 시제품")
+                    .inner_size(1280.0, 800.0)
+                    .initialization_script(INIT_SCRIPT)
+                    .on_navigation(move |url| on_navigation(&handle, url))
+                    .build()?;
+            fit_zoom(&window);
+            let resized = window.clone();
+            window.on_window_event(move |event| {
+                if matches!(event, tauri::WindowEvent::Resized(_)) {
+                    fit_zoom(&resized);
+                }
+            });
             Ok(())
         })
         .run(tauri::generate_context!())
