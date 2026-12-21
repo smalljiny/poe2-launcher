@@ -13,6 +13,8 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
+use std::{cell::Cell, sync::atomic::AtomicBool};
+
 /// 받을 고정 버전. 새 버전으로 바꿀 때는 Microsoft WebView2 다운로드 페이지의 x64 .cab 주소와
 /// 그 파일의 SHA-256을 함께 바꾼다(서명이 Microsoft Corporation인지도 확인).
 pub const FIXED_VERSION: &str = "159.0.4402.72";
@@ -35,10 +37,12 @@ pub enum Runtime {
     Fixed(PathBuf),
     /// 찾지 못했고 받지도 않음. Tauri가 런타임 없음 오류를 띄운다.
     Missing(String),
+    /// 다른 런처 프로세스가 지금 WebView2를 받고 있음. 이 프로세스는 끝낸다.
+    Busy,
 }
 
 /// 창을 만들기 전에 부른다. 필요하면 확인을 받아 고정 버전을 받고, 환경변수를 설정한다.
-pub fn ensure(data_dir: &Path, log: &dyn Fn(&str)) -> Runtime {
+pub fn ensure(data_dir: &Path, log: fn(&str)) -> Runtime {
     if let Some(folder) = std::env::var_os(ENV_FOLDER) {
         return Runtime::FromEnv(folder.to_string_lossy().into_owned());
     }
@@ -58,22 +62,45 @@ pub fn ensure(data_dir: &Path, log: &dyn Fn(&str)) -> Runtime {
         }
     }
 
+    // 받기는 한 프로세스만 한다. 중복 실행 방지(single-instance)는 Tauri가 시작된 뒤에야 동작하므로 따로 막는다.
+    let Some(_lock) = PrepareLock::acquire() else {
+        crate::launch::show_info(
+            "POE2 런처",
+            "다른 POE2 런처 창이 WebView2를 준비하고 있습니다.\n준비가 끝나면 그 창에서 계속 진행됩니다.",
+        );
+        return Runtime::Busy;
+    };
+    // 기다리는 사이 다른 프로세스가 받기를 끝냈을 수 있다.
+    if downloaded.join(BROWSER_EXE).is_file() {
+        use_folder(&downloaded);
+        return Runtime::Fixed(downloaded);
+    }
+
     let ask = format!(
         "이 환경에는 화면 표시에 필요한 Microsoft Edge WebView2 런타임이 없습니다.\n\
          (스팀덱 Proton 환경에서는 처음 한 번 필요합니다.)\n\n\
          Microsoft 공식 고정 버전 {FIXED_VERSION}(약 {FIXED_SIZE_MB}MB)을 내려받을까요?\n\
-         내려받는 동안 창이 보이지 않을 수 있습니다. 몇 분 정도 걸립니다."
+         내려받는 동안 진행 상황 창이 뜹니다. 몇 분 정도 걸립니다."
     );
     if !crate::launch::ask_yes_no("POE2 런처", &ask) {
         return Runtime::Missing("사용자가 WebView2 내려받기를 취소했습니다".into());
     }
     log(&format!("WebView2 고정 버전 {FIXED_VERSION} 내려받기 시작"));
-    match download_and_unpack(data_dir, &downloaded, log) {
+    let (work_data, work_target) = (data_dir.to_path_buf(), downloaded.clone());
+    let result = crate::progress::run(
+        "POE2 런처 - WebView2 준비",
+        "WebView2 내려받기를 시작합니다...",
+        move |reporter, cancel| download_and_unpack(&work_data, &work_target, log, &|text| reporter.set(text), cancel),
+    );
+    match result {
         Ok(()) => {
             use_folder(&downloaded);
             Runtime::Fixed(downloaded)
         }
         Err(err) => {
+            // 취소하거나 실패하면 받던 파일과 풀던 폴더를 남기지 않는다.
+            let _ = std::fs::remove_dir_all(data_dir.join("webview2").join(".download"));
+            log(&format!("WebView2 준비 실패: {err}"));
             crate::launch::show_error(
                 "POE2 런처",
                 &format!("WebView2를 준비하지 못했습니다.\n\n{err}\n\n로그를 확인하세요."),
@@ -105,18 +132,57 @@ fn installed_version() -> Option<String> {
     .find(|version| !version.is_empty() && version != "0.0.0.0")
 }
 
-fn download_and_unpack(data_dir: &Path, target: &Path, log: &dyn Fn(&str)) -> Result<(), String> {
+/// 받는 중 문구. 창을 닫으면 취소된다는 안내를 함께 보여 준다.
+fn progress_text(received: u64, total: Option<u64>) -> String {
+    const MB: f64 = 1024.0 * 1024.0;
+    let done = received as f64 / MB;
+    let line = match total {
+        Some(total) if total > 0 => {
+            format!("{done:.0} / {:.0} MB ({}%)", total as f64 / MB, received * 100 / total)
+        }
+        _ => format!("{done:.0} MB"),
+    };
+    format!("Microsoft WebView2 고정 버전 {FIXED_VERSION}을 내려받는 중입니다.\n\n{line}\n\n창을 닫으면 내려받기를 취소합니다.")
+}
+
+fn download_and_unpack(
+    data_dir: &Path,
+    target: &Path,
+    log: fn(&str),
+    report: &dyn Fn(&str),
+    cancel: &AtomicBool,
+) -> Result<(), String> {
     let work = data_dir.join("webview2").join(".download");
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).map_err(|e| format!("작업 폴더를 만들지 못했습니다: {e}"))?;
     let cab = work.join("runtime.cab");
 
-    crate::launch::download_file(FIXED_URL, &cab)?;
+    // 문구는 1%마다, 로그는 10%마다 바꾼다.
+    let last_percent = Cell::new(u64::MAX);
+    let last_logged = Cell::new(u64::MAX);
+    crate::launch::download_file(
+        FIXED_URL,
+        &cab,
+        &|received, total| {
+            let percent = total.filter(|&t| t > 0).map_or(received >> 20, |t| received * 100 / t);
+            if percent != last_percent.get() {
+                last_percent.set(percent);
+                report(&progress_text(received, total));
+            }
+            if total.is_some() && percent / 10 != last_logged.get() {
+                last_logged.set(percent / 10);
+                log(&format!("WebView2 내려받는 중: {percent}% ({} MB)", received >> 20));
+            }
+        },
+        cancel,
+    )?;
+    report("받은 파일을 확인하는 중입니다(SHA-256)...");
     let hash = sha256_file(&cab)?;
     if hash != FIXED_SHA256 {
         return Err(format!("받은 파일의 SHA-256이 다릅니다({hash})"));
     }
     log("WebView2 내려받기 완료, SHA-256 일치. 압축을 풉니다.");
+    report("압축을 푸는 중입니다...");
 
     let unpacked = work.join("files");
     let count = crate::launch::extract_cab(&cab, &unpacked)?;
@@ -179,8 +245,48 @@ mod tests {
     fn downloads_and_unpacks_fixed_runtime() {
         let data = std::env::temp_dir().join("poe2-launcher-test-webview2");
         let target = runtime_dir(&data);
-        download_and_unpack(&data, &target, &|m| println!("{m}")).expect("준비");
+        let cancel = AtomicBool::new(false);
+        download_and_unpack(&data, &target, |m| println!("{m}"), &|_| {}, &cancel).expect("준비");
         assert!(target.join(BROWSER_EXE).is_file());
         let _ = std::fs::remove_dir_all(&data);
+    }
+}
+
+/// WebView2 받기를 한 프로세스만 하도록 잡는 이름 있는 뮤텍스. 놓으면 다른 프로세스가 잡을 수 있다.
+struct PrepareLock(windows_sys::Win32::Foundation::HANDLE);
+
+impl PrepareLock {
+    const NAME: &str = "poe2-launcher-webview2-prepare";
+
+    fn acquire() -> Option<Self> {
+        use windows_sys::Win32::{
+            Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS},
+            System::Threading::CreateMutexW,
+        };
+        let name: Vec<u16> = Self::NAME.encode_utf16().chain(Some(0)).collect();
+        unsafe {
+            let handle = CreateMutexW(std::ptr::null(), 1, name.as_ptr());
+            if handle.is_null() {
+                // 뮤텍스를 못 만들면 막지 않고 진행한다(받기 자체는 할 수 있으므로).
+                return Some(Self(handle));
+            }
+            if GetLastError() == ERROR_ALREADY_EXISTS {
+                CloseHandle(handle);
+                return None;
+            }
+            Some(Self(handle))
+        }
+    }
+}
+
+impl Drop for PrepareLock {
+    fn drop(&mut self) {
+        use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::ReleaseMutex};
+        if !self.0.is_null() {
+            unsafe {
+                ReleaseMutex(self.0);
+                CloseHandle(self.0);
+            }
+        }
     }
 }
