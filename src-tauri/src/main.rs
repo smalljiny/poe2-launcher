@@ -11,7 +11,7 @@ use std::{
     io::Write,
     path::Path,
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         Mutex, OnceLock,
     },
     time::{SystemTime, UNIX_EPOCH},
@@ -141,10 +141,14 @@ static QUITTING: AtomicBool = AtomicBool::new(false);
 /// 프로세스는 기록 주기가 지날 때까지 기다렸다가 끝낸다.
 const COOKIE_COMMIT_WAIT: std::time::Duration = std::time::Duration::from_secs(31);
 
+/// 종료 예약마다 번호를 매겨, 취소된 예약의 대기 스레드가 나중에 앱을 끄지 않게 한다.
+static QUIT_GENERATION: AtomicU64 = AtomicU64::new(0);
+
 fn quit_after_cookie_commit(app: &AppHandle) {
     if QUITTING.swap(true, Ordering::SeqCst) {
         return;
     }
+    let generation = QUIT_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     for window in app.webview_windows().values() {
         let _ = window.hide();
     }
@@ -155,9 +159,39 @@ fn quit_after_cookie_commit(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(COOKIE_COMMIT_WAIT);
-        log("종료합니다.");
-        app.exit(0);
+        if QUITTING.load(Ordering::SeqCst) && QUIT_GENERATION.load(Ordering::SeqCst) == generation {
+            log("종료합니다.");
+            app.exit(0);
+        }
     });
+}
+
+/// 런처를 또 실행하면 새 프로세스 대신 이 함수가 불린다(tauri-plugin-single-instance).
+/// 창이 떠 있으면 앞으로 가져오고, 게임 실행 뒤 종료를 기다리는 중이면 종료를 취소하고 다시 보여 준다.
+fn on_second_instance(app: &AppHandle) {
+    let Some(main) = app.get_webview_window("main") else {
+        return;
+    };
+    if QUITTING.swap(false, Ordering::SeqCst) {
+        QUIT_GENERATION.fetch_add(1, Ordering::SeqCst);
+        LAUNCHING.store(false, Ordering::SeqCst);
+        log("런처를 다시 실행해서 종료를 취소하고 창을 다시 엽니다.");
+        // 숨겨 둔 팝업은 지난 게임 시작 때의 것이므로 닫는다.
+        for (label, window) in app.webview_windows() {
+            if label != "main" {
+                let _ = window.destroy();
+            }
+        }
+        set_main_title(app, "다시 시작");
+        if let Ok(url) = START_URL.parse() {
+            let _ = main.navigate(url);
+        }
+    } else {
+        log("런처가 이미 실행 중이라 기존 창을 앞으로 가져옵니다.");
+    }
+    let _ = main.unminimize();
+    let _ = main.show();
+    let _ = main.set_focus();
 }
 
 fn set_main_title(app: &AppHandle, status: &str) {
@@ -277,6 +311,10 @@ fn fit_zoom(window: &tauri::WebviewWindow) {
 
 fn main() {
     tauri::Builder::default()
+        // 중복 실행 방지. 공식 문서 권장대로 가장 먼저 등록한다.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            on_second_instance(app)
+        }))
         .invoke_handler(tauri::generate_handler![poc_log])
         .setup(|app| {
             let log_dir = app.path().app_log_dir()?;
