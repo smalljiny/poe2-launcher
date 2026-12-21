@@ -2,6 +2,7 @@
 name = "poe2-launcher-poc"
 version = "0.1.0"
 description = "POE2 Kakao launcher prototype"
+license = "MIT"
 edition = "2021"
 publish = false
 

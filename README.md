@@ -49,3 +49,14 @@ cargo build --release                 # target\release\poe2-launcher-poc.exe
 1. `cargo build --release`로 만든 exe를 스팀덱으로 옮겨 비 Steam 게임으로 추가하고 Proton을 지정합니다.
 2. Proton 프리픽스에 WebView2 런타임이 없으면 창이 뜨지 않습니다. 이 경우 로그와 함께 결과를 기록합니다.
 3. 로그는 `compatdata/<appid>/pfx/drive_c/users/steamuser/AppData/Local/local.poe2-launcher-poc/logs/poc.log`에 있습니다.
+
+## 참고
+
+- 카카오 화면의 버튼과 입력란 이름(선택자), 로그인 유지 문제의 원인은 [NERDHEAD-lab/POE2-unofficial-launcher](https://github.com/NERDHEAD-lab/POE2-unofficial-launcher)의 조사를 참고했습니다. 코드는 가져오지 않았습니다.
+- 스타터 없이 게임을 실행하는 아이디어는 [drsasimi/poe2-kakao-launcher](https://github.com/drsasimi/poe2-kakao-launcher)에서 얻었습니다.
+
+## 라이선스
+
+[MIT](LICENSE)
+
+비공식 도구입니다. Path of Exile은 Grinding Gear Games의 상표이고, 카카오게임즈는 (주)카카오게임즈의 상표입니다. 이 프로젝트는 Grinding Gear Games, 카카오게임즈와 무관하며, 사용에 따른 책임은 사용자에게 있습니다.
