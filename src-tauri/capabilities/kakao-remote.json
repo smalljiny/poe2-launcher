@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "kakao-remote",
   "description": "카카오 페이지의 주입 스크립트가 진단 로그 명령(poc_log)만 부를 수 있게 한다.",
-  "windows": ["main"],
+  "windows": ["main", "popup-*"],
   "remote": {
     "urls": ["https://*.kakaogames.com"]
   },

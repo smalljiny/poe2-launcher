@@ -7,11 +7,17 @@ use std::{
     fs::{File, OpenOptions},
     io::Write,
     path::Path,
-    sync::{Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Mutex, OnceLock,
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    webview::{NewWindowFeatures, NewWindowResponse},
+    AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder, Wry,
+};
 
 const START_URL: &str = "https://pathofexile2.kakaogames.com/main";
 const STARTER_SCHEME: &str = "kakaogamesstarter";
@@ -119,6 +125,51 @@ fn on_navigation(app: &AppHandle, url: &Url) -> bool {
     true
 }
 
+static POPUP_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+/// 메인 창과 팝업 창에 같은 주입 스크립트, 링크 가로채기, 팝업 처리를 건다.
+fn kakao_window<'a>(
+    app: &'a AppHandle,
+    label: &str,
+    url: WebviewUrl,
+) -> WebviewWindowBuilder<'a, Wry, AppHandle> {
+    let nav_app = app.clone();
+    let popup_app = app.clone();
+    WebviewWindowBuilder::new(app, label, url)
+        .initialization_script(INIT_SCRIPT)
+        .on_navigation(move |url| on_navigation(&nav_app, url))
+        .on_new_window(move |url, features| open_popup(&popup_app, url, features))
+}
+
+/// 게임 시작 버튼은 pubsvc.kakaogames.com/gamestart/poe2.html 팝업을 열고,
+/// 그 팝업이 스타터 링크를 연다. 기본 설정은 새 창을 막으므로 직접 만들어 준다.
+/// 같은 WebView2 환경을 쓰므로 로그인 쿠키를 공유한다.
+fn open_popup(app: &AppHandle, url: Url, features: NewWindowFeatures) -> NewWindowResponse<Wry> {
+    if is_starter_link(url.as_str()) {
+        starter_link_received(app, "on_new_window", url.as_str());
+        return NewWindowResponse::Deny;
+    }
+    log(&format!(
+        "새 창: {}://{}{}",
+        url.scheme(),
+        url.host_str().unwrap_or(""),
+        url.path()
+    ));
+    let label = format!("popup-{}", POPUP_COUNT.fetch_add(1, Ordering::Relaxed));
+    let blank = WebviewUrl::External("about:blank".parse().expect("about:blank"));
+    match kakao_window(app, &label, blank)
+        .title("POE2 런처 시제품 - 팝업")
+        .window_features(features)
+        .build()
+    {
+        Ok(window) => NewWindowResponse::Create { window },
+        Err(err) => {
+            log(&format!("새 창을 만들지 못했습니다: {err}"));
+            NewWindowResponse::Deny
+        }
+    }
+}
+
 /// 스팀덱(Proton) 시험 때 어떤 환경에서 돌았는지 알 수 있게 남긴다.
 fn log_environment(app: &AppHandle) {
     let wine_vars: Vec<&str> = ["WINEPREFIX", "WINELOADER", "STEAM_COMPAT_DATA_PATH", "SteamDeck"]
@@ -162,14 +213,10 @@ fn main() {
             open_log(&log_dir.join("poc.log"))?;
             log_environment(app.handle());
 
-            let handle = app.handle().clone();
-            let window =
-                WebviewWindowBuilder::new(app, "main", WebviewUrl::External(START_URL.parse()?))
-                    .title("POE2 런처 시제품")
-                    .inner_size(1280.0, 800.0)
-                    .initialization_script(INIT_SCRIPT)
-                    .on_navigation(move |url| on_navigation(&handle, url))
-                    .build()?;
+            let window = kakao_window(app.handle(), "main", WebviewUrl::External(START_URL.parse()?))
+                .title("POE2 런처 시제품")
+                .inner_size(1280.0, 800.0)
+                .build()?;
             fit_zoom(&window);
             let resized = window.clone();
             window.on_window_event(move |event| {
