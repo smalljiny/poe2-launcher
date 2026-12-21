@@ -89,7 +89,7 @@ Proton Experimental에서 로그인부터 게임 실행까지 정상 동작을 �
 1. Windows에서 `cargo build --release`로 만든 `poe2-launcher.exe` 파일 하나만 스팀덱의 고정된 위치에 둡니다. 이 문서에서는 `/home/deck/Applications/poe2-launcher-steamdeck/`를 예로 듭니다.
 2. 데스크톱 모드에서 exe 파일을 비 Steam 게임으로 추가하고(파일 관리자 우클릭 → Add to Steam), 속성 → 호환성에서 **Proton Experimental**을 지정합니다.
 3. Steam에서 런처를 실행합니다. Proton 환경에는 WebView2가 없으므로 처음 한 번 **WebView2 고정 버전을 내려받을지** 묻습니다.
-   "예"를 누르면 Microsoft 공식 고정 버전(약 417MB, 압축 해제 후 약 940MB)을 내려받아 SHA-256을 확인한 뒤 앱 데이터 폴더(`…/AppData/Local/io.github.smalljiny.poe2-launcher/webview2/<버전>`)에 압축을 풉니다. 내려받는 동안에는 창이 보이지 않습니다.
+   "예"를 누르면 Microsoft 공식 고정 버전(약 417MB, 압축 해제 후 약 940MB)을 내려받아 SHA-256을 확인한 뒤 앱 데이터 폴더(`…/AppData/Local/io.github.smalljiny.poe2-launcher/webview2/<버전>`)에 압축을 풉니다. 내려받는 동안 진행률 창이 뜨고, 이 창을 닫으면 내려받기가 취소됩니다. 내려받는 중에 런처를 다시 실행하면 "준비하고 있습니다" 안내만 뜨고 종료됩니다.
 4. 로그인합니다. 새 기기이므로 카카오 로그인과 본인 확인이 한 번 필요합니다.
 5. 같은 Proton 환경에 게임이 설치되어 있지 않으면 공식 설치 프로그램을 내려받아 실행할지 묻습니다. 기본 경로로 설치하고, 게임 데이터를 내려받은 뒤 런처를 다시 실행합니다.
 

@@ -100,14 +100,25 @@ pub fn ask_yes_no(title: &str, text: &str) -> bool {
     }
 }
 
-/// 오류 안내 창.
-pub fn show_error(title: &str, text: &str) {
+/// 알림 창.
+pub fn show_info(title: &str, text: &str) {
     use std::{ffi::OsStr, os::windows::ffi::OsStrExt, ptr};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK, MB_TOPMOST};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MB_TOPMOST};
     let wide = |s: &str| OsStr::new(s).encode_wide().chain(Some(0)).collect::<Vec<u16>>();
     let (text, title) = (wide(text), wide(title));
     unsafe {
-        MessageBoxW(ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR | MB_TOPMOST);
+        MessageBoxW(ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND);
+    }
+}
+
+/// 오류 안내 창.
+pub fn show_error(title: &str, text: &str) {
+    use std::{ffi::OsStr, os::windows::ffi::OsStrExt, ptr};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MB_TOPMOST};
+    let wide = |s: &str| OsStr::new(s).encode_wide().chain(Some(0)).collect::<Vec<u16>>();
+    let (text, title) = (wide(text), wide(title));
+    unsafe {
+        MessageBoxW(ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
     }
 }
 
@@ -116,48 +127,138 @@ pub fn download_setup() -> Result<PathBuf, String> {
     let dir = std::env::temp_dir().join("poe2-launcher");
     std::fs::create_dir_all(&dir).map_err(|err| format!("임시 폴더를 만들지 못했습니다: {err}"))?;
     let target = dir.join("PathOfExile2_Setup.exe");
-    download_file(SETUP_URL, &target)?;
+    download_file(SETUP_URL, &target, &|_, _| {}, &std::sync::atomic::AtomicBool::new(false))?;
     Ok(target)
 }
 
-/// 주소의 파일을 target에 받는다(Windows와 Wine 모두에 있는 urlmon 사용).
-/// urlmon은 받은 파일을 인터넷 캐시에도 남기므로, 큰 파일이 두 번 자리를 차지하지 않게 캐시 항목을 지운다.
-pub fn download_file(url: &str, target: &Path) -> Result<(), String> {
-    use std::{ffi::OsStr, os::windows::ffi::OsStrExt, ptr};
-    use windows_sys::Win32::{
-        Networking::WinInet::DeleteUrlCacheEntryW, System::Com::Urlmon::URLDownloadToFileW,
+/// 주소의 파일을 target에 받는다(Windows와 Wine 모두에 있는 WinINet 사용).
+/// 받은 바이트와 전체 크기(알 수 있으면)를 progress로 알리고, cancel이 켜지면 멈춘다.
+/// 큰 파일이 인터넷 캐시에 한 벌 더 남지 않도록 캐시에 쓰지 않는다.
+pub fn download_file(
+    url: &str,
+    target: &Path,
+    progress: &dyn Fn(u64, Option<u64>),
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<(), String> {
+    use std::{ffi::OsStr, io::Write, os::windows::ffi::OsStrExt, ptr, sync::atomic::Ordering};
+    use windows_sys::Win32::Networking::WinInet::{
+        HttpQueryInfoW, InternetCloseHandle, InternetOpenUrlW, InternetOpenW, InternetReadFile, InternetSetOptionW,
+        HTTP_QUERY_CONTENT_LENGTH, HTTP_QUERY_FLAG_NUMBER, HTTP_QUERY_FLAG_NUMBER64, HTTP_QUERY_STATUS_CODE,
+        INTERNET_FLAG_NO_CACHE_WRITE, INTERNET_FLAG_NO_UI, INTERNET_FLAG_RELOAD, INTERNET_OPEN_TYPE_PRECONFIG,
+        INTERNET_OPTION_CONNECT_TIMEOUT, INTERNET_OPTION_RECEIVE_TIMEOUT,
     };
+
+    /// 함수가 어떻게 끝나든 WinINet 핸들을 닫는다.
+    struct Handle(*mut core::ffi::c_void);
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { InternetCloseHandle(self.0) };
+            }
+        }
+    }
+    let last_error = || std::io::Error::last_os_error();
+    let wide = |s: &str| OsStr::new(s).encode_wide().chain(Some(0)).collect::<Vec<u16>>();
+
+    let agent = wide(concat!("poe2-launcher/", env!("CARGO_PKG_VERSION")));
+    let session = Handle(unsafe {
+        InternetOpenW(agent.as_ptr(), INTERNET_OPEN_TYPE_PRECONFIG, ptr::null(), ptr::null(), 0)
+    });
+    if session.0.is_null() {
+        return Err(format!("인터넷 연결을 준비하지 못했습니다({})", last_error()));
+    }
+    // 응답이 멈추면 기본값(분 단위)까지 기다리지 않고 끝낸다. 취소도 읽기 한 번이 끝나야 반영되므로 짧게 둔다.
+    const TIMEOUT_MS: u32 = 15_000;
+    for option in [INTERNET_OPTION_CONNECT_TIMEOUT, INTERNET_OPTION_RECEIVE_TIMEOUT] {
+        unsafe { InternetSetOptionW(session.0, option, (&TIMEOUT_MS as *const u32).cast(), 4) };
+    }
+    let url_w = wide(url);
+    let flags = INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_NO_UI;
+    let request = Handle(unsafe { InternetOpenUrlW(session.0, url_w.as_ptr(), ptr::null(), 0, flags, 0) });
+    if request.0.is_null() {
+        return Err(format!("서버에 연결하지 못했습니다({})", last_error()));
+    }
+
+    let query_number = |level: u32, wide: bool| -> Option<u64> {
+        let mut value = 0u64;
+        let mut size: u32 = if wide { 8 } else { 4 };
+        let flag = if wide { HTTP_QUERY_FLAG_NUMBER64 } else { HTTP_QUERY_FLAG_NUMBER };
+        let ok = unsafe {
+            HttpQueryInfoW(request.0, level | flag, (&mut value as *mut u64).cast(), &mut size, ptr::null_mut())
+        };
+        (ok != 0).then_some(value)
+    };
+    let status = query_number(HTTP_QUERY_STATUS_CODE, false).unwrap_or(0);
+    if status != 200 {
+        return Err(format!("서버 응답이 정상이 아닙니다(HTTP {status})"));
+    }
+    // Wine의 WinINet은 64비트 숫자 질의를 지원하지 않을 수 있어 32비트로도 묻는다.
+    let total = query_number(HTTP_QUERY_CONTENT_LENGTH, true)
+        .or_else(|| query_number(HTTP_QUERY_CONTENT_LENGTH, false))
+        .filter(|&n| n > 0);
+
+    /// 끝까지 받지 못하면(오류, 취소) 받던 파일을 지운다. file보다 먼저 만들어 file이 먼저 닫히게 한다.
+    struct RemoveUnlessDone<'a> {
+        path: &'a Path,
+        done: bool,
+    }
+    impl Drop for RemoveUnlessDone<'_> {
+        fn drop(&mut self) {
+            if !self.done {
+                let _ = std::fs::remove_file(self.path);
+            }
+        }
+    }
     let _ = std::fs::remove_file(target);
-    let wide = |s: &OsStr| s.encode_wide().chain(Some(0)).collect::<Vec<u16>>();
-    let url_w = wide(OsStr::new(url));
-    let file = wide(target.as_os_str());
-    let hr = unsafe { URLDownloadToFileW(ptr::null_mut(), url_w.as_ptr(), file.as_ptr(), 0, ptr::null_mut()) };
-    unsafe {
-        DeleteUrlCacheEntryW(url_w.as_ptr());
+    let mut cleanup = RemoveUnlessDone { path: target, done: false };
+    let mut file = std::fs::File::create(target).map_err(|e| format!("파일을 만들지 못했습니다: {e}"))?;
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut received = 0u64;
+    progress(0, total);
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            return Err("내려받기를 취소했습니다".into());
+        }
+        let mut read = 0u32;
+        let ok = unsafe { InternetReadFile(request.0, buf.as_mut_ptr().cast(), buf.len() as u32, &mut read) };
+        if ok == 0 {
+            return Err(format!("내려받는 중 연결이 끊겼습니다({})", last_error()));
+        }
+        if read == 0 {
+            break;
+        }
+        file.write_all(&buf[..read as usize]).map_err(|e| format!("파일에 쓰지 못했습니다: {e}"))?;
+        received += u64::from(read);
+        progress(received, total);
     }
-    if hr != 0 {
-        return Err(format!("내려받기 실패(HRESULT 0x{:08X})", hr as u32));
+    file.flush().map_err(|e| format!("파일에 쓰지 못했습니다: {e}"))?;
+    if let Some(total) = total {
+        if received != total {
+            return Err(format!("파일을 끝까지 받지 못했습니다({received}/{total}바이트)"));
+        }
     }
-    let size = std::fs::metadata(target).map(|m| m.len()).unwrap_or(0);
-    if size < 1_000_000 {
-        return Err(format!("받은 파일이 너무 작습니다({size}바이트)"));
+    if received < 1_000_000 {
+        return Err(format!("받은 파일이 너무 작습니다({received}바이트)"));
     }
+    cleanup.done = true;
     Ok(())
 }
 
 /// .cab 압축을 dest 아래에 푼다(setupapi 사용, Wine에도 있음). 푼 파일 수를 돌려준다.
-pub fn extract_cab(cab: &Path, dest: &Path) -> Result<usize, String> {
+/// cancel이 켜지면 다음 파일로 넘어가기 전에 멈춘다.
+pub fn extract_cab(cab: &Path, dest: &Path, cancel: &std::sync::atomic::AtomicBool) -> Result<usize, String> {
     use std::{
         ffi::{c_void, OsStr, OsString},
         os::windows::ffi::{OsStrExt, OsStringExt},
     };
     use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
-        SetupIterateCabinetW, FILEOP_DOIT, FILEOP_SKIP, FILE_IN_CABINET_INFO_W,
+        SetupIterateCabinetW, FILEOP_ABORT, FILEOP_DOIT, FILEOP_SKIP, FILE_IN_CABINET_INFO_W,
         SPFILENOTIFY_FILEEXTRACTED, SPFILENOTIFY_FILEINCABINET,
     };
 
     struct State {
         dest: PathBuf,
+        cancel: *const std::sync::atomic::AtomicBool,
         count: usize,
         error: Option<String>,
     }
@@ -175,6 +276,10 @@ pub fn extract_cab(cab: &Path, dest: &Path) -> Result<usize, String> {
         let state = &mut *(context as *mut State);
         match notification {
             SPFILENOTIFY_FILEINCABINET => {
+                if (*state.cancel).load(std::sync::atomic::Ordering::SeqCst) {
+                    state.error = Some("압축 풀기를 취소했습니다".into());
+                    return FILEOP_ABORT;
+                }
                 let info = &mut *(param1 as *mut FILE_IN_CABINET_INFO_W);
                 let name = PathBuf::from(wide_to_string(info.NameInCabinet));
                 // 압축 안 경로가 dest 밖을 가리키지 못하게 한다.
@@ -205,7 +310,7 @@ pub fn extract_cab(cab: &Path, dest: &Path) -> Result<usize, String> {
 
     std::fs::create_dir_all(dest).map_err(|e| format!("폴더를 만들지 못했습니다: {e}"))?;
     let cab_w: Vec<u16> = OsStr::new(cab.as_os_str()).encode_wide().chain(Some(0)).collect();
-    let mut state = State { dest: dest.to_path_buf(), count: 0, error: None };
+    let mut state = State { dest: dest.to_path_buf(), cancel, count: 0, error: None };
     let ok = unsafe {
         SetupIterateCabinetW(cab_w.as_ptr(), 0, Some(callback), &mut state as *mut State as *const c_void)
     };
