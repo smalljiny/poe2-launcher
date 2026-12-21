@@ -51,20 +51,15 @@ cargo build --release                 # target\release\poe2-launcher.exe
 
 Proton Experimental에서 로그인부터 게임 실행까지 확인했습니다.
 
-1. Windows에서 `cargo build --release`로 만든 exe와 [WebView2 고정 버전](https://developer.microsoft.com/microsoft-edge/webview2/)(x64 `.cab`, 압축 해제)을 한 폴더에 둡니다.
-   ```
-   /home/deck/Applications/poe2-launcher-steamdeck/
-     poe2-launcher.exe
-     webview2/            ← msedgewebview2.exe가 바로 들어 있는 폴더
-   ```
+1. Windows에서 `cargo build --release`로 만든 `poe2-launcher.exe` 하나를 스팀덱의 고정된 위치(예: `/home/deck/Applications/poe2-launcher/`)에 둡니다.
 2. 데스크톱 모드에서 exe를 비 Steam 게임으로 추가하고(파일 관리자 우클릭 → Add to Steam), 속성 → 호환성에서 **Proton Experimental**을 지정합니다.
-3. 속성 → 실행 옵션:
-   ```
-   WEBVIEW2_BROWSER_EXECUTABLE_FOLDER='Z:\home\deck\Applications\poe2-launcher-steamdeck\webview2' %command%
-   ```
-   Proton 환경에는 WebView2가 없어서, 지정하지 않으면 "could not find the WebView2 Runtime"으로 끝납니다.
-4. 실행해서 로그인합니다. 새 기기라 카카오 로그인과 본인 확인이 한 번 필요합니다.
+3. 실행합니다. Proton 환경에는 WebView2가 없으므로 처음 한 번 **WebView2 고정 버전을 받을지** 묻습니다.
+   "예"를 누르면 Microsoft 공식 고정 버전(약 417MB, 압축 해제 후 약 940MB)을 받아 SHA-256을 확인하고 앱 데이터 폴더(`…/AppData/Local/io.github.smalljiny.poe2-launcher/webview2/<버전>`)에 풉니다. 받는 동안에는 창이 보이지 않습니다.
+4. 로그인합니다. 새 기기라 카카오 로그인과 본인 확인이 한 번 필요합니다.
 5. 같은 Proton 환경에 게임이 없으면 공식 설치 프로그램을 받아 실행할지 묻습니다. 기본 경로로 설치하고, 게임 데이터를 받은 뒤 런처를 다시 실행합니다.
+
+WebView2는 이 순서로 찾습니다: 환경변수 `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` → 설치된 런타임 → exe 옆 `webview2` 폴더 → 받아 둔 고정 버전 → (없으면) 내려받기.
+예전처럼 실행 옵션으로 폴더를 지정해 둔 경우에도 그대로 동작합니다. Windows에서 이 경로를 시험하려면 `POE2_WEBVIEW2_FIXED`를 설정합니다.
 
 로그: `~/.local/share/Steam/steamapps/compatdata/<appid>/pfx/drive_c/users/steamuser/AppData/Local/io.github.smalljiny.poe2-launcher/logs/launcher.log`
 

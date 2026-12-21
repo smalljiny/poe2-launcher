@@ -5,11 +5,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod launch;
+mod webview2;
 
 use std::{
     fs::{File, OpenOptions},
     io::Write,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         Mutex, OnceLock,
@@ -388,7 +389,36 @@ fn migrate_prototype_data(data_dir: &Path) -> Option<String> {
     })
 }
 
+/// Tauri가 쓰는 것과 같은 데이터 폴더(%LOCALAPPDATA%\<식별자>). 창을 만들기 전 준비에 쓴다.
+fn local_data_dir(identifier: &str) -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join(identifier))
+}
+
+/// 창을 만들기 전에 할 일: 이전 데이터 폴더 옮기기, 로그 열기, WebView2 런타임 준비.
+fn prepare(identifier: &str) {
+    let Some(data_dir) = local_data_dir(identifier) else {
+        return;
+    };
+    let migrated = migrate_prototype_data(&data_dir);
+    let log_dir = data_dir.join("logs");
+    if std::fs::create_dir_all(&log_dir).is_ok() {
+        let _ = open_log(&log_dir.join("launcher.log"));
+    }
+    if let Some(result) = migrated {
+        log(&result);
+    }
+    let runtime = match webview2::ensure(&data_dir, &log) {
+        webview2::Runtime::FromEnv(folder) => format!("환경변수로 지정된 고정 버전({folder})"),
+        webview2::Runtime::Installed(version) => format!("설치된 런타임 {version}"),
+        webview2::Runtime::Fixed(folder) => format!("고정 버전({})", folder.display()),
+        webview2::Runtime::Missing(reason) => format!("없음 - {reason}"),
+    };
+    log(&format!("WebView2: {runtime}"));
+}
+
 fn main() {
+    let context: tauri::Context<tauri::Wry> = tauri::generate_context!();
+    prepare(&context.config().identifier);
     tauri::Builder::default()
         // 중복 실행 방지. 공식 문서 권장대로 가장 먼저 등록한다.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -398,12 +428,10 @@ fn main() {
         .setup(|app| {
             let args: Vec<String> = std::env::args().collect();
             AUTO_START_PENDING.store(!is_manual(&args), Ordering::SeqCst);
-            let migrated = migrate_prototype_data(&app.path().app_local_data_dir()?);
-            let log_dir = app.path().app_log_dir()?;
-            std::fs::create_dir_all(&log_dir)?;
-            open_log(&log_dir.join("launcher.log"))?;
-            if let Some(result) = migrated {
-                log(&result);
+            if LOG.get().is_none() {
+                let log_dir = app.path().app_log_dir()?;
+                std::fs::create_dir_all(&log_dir)?;
+                open_log(&log_dir.join("launcher.log"))?;
             }
             log_environment(app.handle());
 
@@ -424,7 +452,7 @@ fn main() {
             });
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("Tauri 앱을 실행하지 못했습니다");
 }
 

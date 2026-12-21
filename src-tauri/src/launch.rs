@@ -100,26 +100,122 @@ pub fn ask_yes_no(title: &str, text: &str) -> bool {
     }
 }
 
+/// 오류 안내 창.
+pub fn show_error(title: &str, text: &str) {
+    use std::{ffi::OsStr, os::windows::ffi::OsStrExt, ptr};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK, MB_TOPMOST};
+    let wide = |s: &str| OsStr::new(s).encode_wide().chain(Some(0)).collect::<Vec<u16>>();
+    let (text, title) = (wide(text), wide(title));
+    unsafe {
+        MessageBoxW(ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR | MB_TOPMOST);
+    }
+}
+
 /// 설치 프로그램을 임시 폴더에 받는다.
 pub fn download_setup() -> Result<PathBuf, String> {
-    use std::{ffi::OsStr, os::windows::ffi::OsStrExt, ptr};
-    use windows_sys::Win32::System::Com::Urlmon::URLDownloadToFileW;
     let dir = std::env::temp_dir().join("poe2-launcher");
     std::fs::create_dir_all(&dir).map_err(|err| format!("임시 폴더를 만들지 못했습니다: {err}"))?;
     let target = dir.join("PathOfExile2_Setup.exe");
-    let _ = std::fs::remove_file(&target);
+    download_file(SETUP_URL, &target)?;
+    Ok(target)
+}
+
+/// 주소의 파일을 target에 받는다(Windows와 Wine 모두에 있는 urlmon 사용).
+/// urlmon은 받은 파일을 인터넷 캐시에도 남기므로, 큰 파일이 두 번 자리를 차지하지 않게 캐시 항목을 지운다.
+pub fn download_file(url: &str, target: &Path) -> Result<(), String> {
+    use std::{ffi::OsStr, os::windows::ffi::OsStrExt, ptr};
+    use windows_sys::Win32::{
+        Networking::WinInet::DeleteUrlCacheEntryW, System::Com::Urlmon::URLDownloadToFileW,
+    };
+    let _ = std::fs::remove_file(target);
     let wide = |s: &OsStr| s.encode_wide().chain(Some(0)).collect::<Vec<u16>>();
-    let url = wide(OsStr::new(SETUP_URL));
+    let url_w = wide(OsStr::new(url));
     let file = wide(target.as_os_str());
-    let hr = unsafe { URLDownloadToFileW(ptr::null_mut(), url.as_ptr(), file.as_ptr(), 0, ptr::null_mut()) };
+    let hr = unsafe { URLDownloadToFileW(ptr::null_mut(), url_w.as_ptr(), file.as_ptr(), 0, ptr::null_mut()) };
+    unsafe {
+        DeleteUrlCacheEntryW(url_w.as_ptr());
+    }
     if hr != 0 {
         return Err(format!("내려받기 실패(HRESULT 0x{:08X})", hr as u32));
     }
-    let size = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+    let size = std::fs::metadata(target).map(|m| m.len()).unwrap_or(0);
     if size < 1_000_000 {
         return Err(format!("받은 파일이 너무 작습니다({size}바이트)"));
     }
-    Ok(target)
+    Ok(())
+}
+
+/// .cab 압축을 dest 아래에 푼다(setupapi 사용, Wine에도 있음). 푼 파일 수를 돌려준다.
+pub fn extract_cab(cab: &Path, dest: &Path) -> Result<usize, String> {
+    use std::{
+        ffi::{c_void, OsStr, OsString},
+        os::windows::ffi::{OsStrExt, OsStringExt},
+    };
+    use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
+        SetupIterateCabinetW, FILEOP_DOIT, FILEOP_SKIP, FILE_IN_CABINET_INFO_W,
+        SPFILENOTIFY_FILEEXTRACTED, SPFILENOTIFY_FILEINCABINET,
+    };
+
+    struct State {
+        dest: PathBuf,
+        count: usize,
+        error: Option<String>,
+    }
+
+    unsafe fn wide_to_string(mut p: *const u16) -> OsString {
+        let mut units = Vec::new();
+        while *p != 0 {
+            units.push(*p);
+            p = p.add(1);
+        }
+        OsString::from_wide(&units)
+    }
+
+    unsafe extern "system" fn callback(context: *const c_void, notification: u32, param1: usize, _param2: usize) -> u32 {
+        let state = &mut *(context as *mut State);
+        match notification {
+            SPFILENOTIFY_FILEINCABINET => {
+                let info = &mut *(param1 as *mut FILE_IN_CABINET_INFO_W);
+                let name = PathBuf::from(wide_to_string(info.NameInCabinet));
+                // 압축 안 경로가 dest 밖을 가리키지 못하게 한다.
+                if name.is_absolute() || name.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
+                    state.error = Some(format!("압축 안 경로가 이상합니다: {}", name.display()));
+                    return FILEOP_SKIP;
+                }
+                let target = state.dest.join(&name);
+                if let Some(parent) = target.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let wide: Vec<u16> = target.as_os_str().encode_wide().collect();
+                if wide.len() >= info.FullTargetName.len() {
+                    state.error = Some(format!("경로가 너무 깁니다: {}", target.display()));
+                    return FILEOP_SKIP;
+                }
+                info.FullTargetName[..wide.len()].copy_from_slice(&wide);
+                info.FullTargetName[wide.len()] = 0;
+                FILEOP_DOIT
+            }
+            SPFILENOTIFY_FILEEXTRACTED => {
+                state.count += 1;
+                0 // NO_ERROR
+            }
+            _ => 0,
+        }
+    }
+
+    std::fs::create_dir_all(dest).map_err(|e| format!("폴더를 만들지 못했습니다: {e}"))?;
+    let cab_w: Vec<u16> = OsStr::new(cab.as_os_str()).encode_wide().chain(Some(0)).collect();
+    let mut state = State { dest: dest.to_path_buf(), count: 0, error: None };
+    let ok = unsafe {
+        SetupIterateCabinetW(cab_w.as_ptr(), 0, Some(callback), &mut state as *mut State as *const c_void)
+    };
+    if let Some(err) = state.error {
+        return Err(err);
+    }
+    if ok == 0 {
+        return Err(format!("압축 풀기 실패(오류 {})", std::io::Error::last_os_error()));
+    }
+    Ok(state.count)
 }
 
 /// 탐색기에서 실행하듯 실행한다. POE2_Launcher.exe는 관리자 권한 실행으로 설정되어 있어
@@ -161,7 +257,7 @@ pub fn shell_execute(exe: &Path, args: &str, dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-mod registry {
+pub mod registry {
     use std::{ffi::OsStr, os::windows::ffi::OsStrExt, ptr};
     use windows_sys::Win32::System::Registry::{
         RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
