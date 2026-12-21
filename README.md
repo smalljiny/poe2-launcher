@@ -57,6 +57,16 @@ cargo run                             # 개발 실행(콘솔에도 로그 출력
 cargo build --release                 # target\release\poe2-launcher.exe
 ```
 
+### 릴리스
+
+`v*` 태그를 올리면 GitHub Actions가 빌드해서 Release를 만듭니다. 릴리스 본문은 태그 메시지에 SHA-256 표를 붙인 것입니다.
+태그 메시지의 `## 제목` 줄이 주석으로 지워지지 않도록 `--cleanup=verbatim`을 붙입니다.
+
+```
+git tag -a v0.3.0 --cleanup=verbatim -F notes.md main
+git push origin v0.3.0
+```
+
 ## 스팀덱 (SteamOS, 동작 확인됨)
 
 Proton Experimental에서 로그인부터 게임 실행까지 정상 동작을 확인했습니다.
