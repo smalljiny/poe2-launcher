@@ -47,6 +47,22 @@
     });
   }
 
+  // 1-1. POE2 홈페이지: 게임 시작 버튼. 실행 한 번에 한 번만 누르도록 Rust(poc_take_autostart)에 묻는다.
+  //      페이지 스크립트(kgPoe)가 준비되고 버튼이 보일 때까지 기다린다.
+  if (host === 'pathofexile2.kakaogames.com' && (path === '' || path === '/main')) {
+    steps.push(() => {
+      const button = document.querySelector('.btn_start');
+      if (done.has('auto-start') || !window.kgPoe || !isVisible(button)) return;
+      done.add('auto-start');
+      window.__TAURI_INTERNALS__.invoke('poc_take_autostart').then((take) => {
+        if (take) {
+          report('게임 시작 버튼 자동 클릭');
+          button.click();
+        }
+      }, (e) => report(`자동 시작 확인 실패: ${e}`));
+    });
+  }
+
   // 2. 게임 시작 팝업: "로그인이 필요한 서비스입니다" → 확인.
   if (host === 'pubsvc.kakaogames.com' && path.startsWith('/gamestart')) {
     steps.push(() => {

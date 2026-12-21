@@ -169,11 +169,13 @@ fn quit_after_cookie_commit(app: &AppHandle) {
 
 /// 런처를 또 실행하면 새 프로세스 대신 이 함수가 불린다(tauri-plugin-single-instance).
 /// 창이 떠 있으면 앞으로 가져오고, 게임 실행 뒤 종료를 기다리는 중이면 종료를 취소하고 다시 보여 준다.
-fn on_second_instance(app: &AppHandle) {
+fn on_second_instance(app: &AppHandle, args: &[String]) {
     let Some(main) = app.get_webview_window("main") else {
         return;
     };
     if QUITTING.swap(false, Ordering::SeqCst) {
+        // 게임을 시작하려고 다시 실행한 것이므로 새로 연 홈페이지에서 한 번 더 자동 시작한다.
+        AUTO_START_PENDING.store(!is_manual(args), Ordering::SeqCst);
         QUIT_GENERATION.fetch_add(1, Ordering::SeqCst);
         LAUNCHING.store(false, Ordering::SeqCst);
         log("런처를 다시 실행해서 종료를 취소하고 창을 다시 엽니다.");
@@ -193,6 +195,27 @@ fn on_second_instance(app: &AppHandle) {
     let _ = main.unminimize();
     let _ = main.show();
     let _ = main.set_focus();
+}
+
+/// 홈페이지의 게임 시작 버튼을 자동으로 누를 차례인지. 실행 한 번(또는 되살리기 한 번)에 한 번만 참이다.
+static AUTO_START_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// `--manual`로 실행하면 시작 버튼을 자동으로 누르지 않는다.
+fn is_manual(args: &[String]) -> bool {
+    args.iter().any(|arg| arg == "--manual")
+}
+
+/// automation.js가 홈페이지에서 부른다. 처음 한 번만 true를 돌려준다.
+#[tauri::command]
+fn poc_take_autostart(webview: tauri::WebviewWindow) -> bool {
+    if webview.label() != "main" {
+        return false;
+    }
+    let take = AUTO_START_PENDING.swap(false, Ordering::SeqCst);
+    if take {
+        log("게임 시작 버튼을 자동으로 누릅니다.");
+    }
+    take
 }
 
 fn set_main_title(app: &AppHandle, status: &str) {
@@ -313,11 +336,13 @@ fn fit_zoom(window: &tauri::WebviewWindow) {
 fn main() {
     tauri::Builder::default()
         // 중복 실행 방지. 공식 문서 권장대로 가장 먼저 등록한다.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            on_second_instance(app)
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            on_second_instance(app, &args)
         }))
-        .invoke_handler(tauri::generate_handler![poc_log])
+        .invoke_handler(tauri::generate_handler![poc_log, poc_take_autostart])
         .setup(|app| {
+            let args: Vec<String> = std::env::args().collect();
+            AUTO_START_PENDING.store(!is_manual(&args), Ordering::SeqCst);
             let log_dir = app.path().app_log_dir()?;
             std::fs::create_dir_all(&log_dir)?;
             open_log(&log_dir.join("poc.log"))?;
