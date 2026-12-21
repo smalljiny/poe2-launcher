@@ -3,6 +3,16 @@
 카카오 스타터와 브라우저 없이 POE2(카카오)를 실행하는 가벼운 Tauri 런처입니다(실행 파일 약 4MB, 게임 중에는 상주하지 않음).
 실행하면 로그인과 게임 시작을 자동으로 진행합니다. Windows에서는 UAC 승인만 하면 되고, 스팀덱(Proton)에서도 동작을 확인했습니다.
 
+## 받기
+
+[Releases](https://github.com/smalljiny/poe2-launcher/releases)에서 `poe2-launcher.exe`를 받습니다. 설치 없이 실행 파일 하나로 동작합니다.
+
+- 파일은 GitHub Actions에서 빌드합니다. 릴리스 본문에 SHA-256과 빌드한 실행 기록 링크가 있습니다.
+- 받은 파일이 릴리스에 적힌 해시와 같은지 확인하세요.
+  - Windows PowerShell: `Get-FileHash .\poe2-launcher.exe -Algorithm SHA256`
+  - SteamOS/Linux: `sha256sum poe2-launcher.exe`
+- 코드 서명이 없어 처음 실행할 때 Windows SmartScreen 경고가 뜰 수 있습니다.
+
 ## 사용법
 
 - `poe2-launcher.exe`: 홈페이지를 열고 게임 시작 버튼을 자동으로 누릅니다.
