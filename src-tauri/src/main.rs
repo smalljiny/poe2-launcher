@@ -27,7 +27,8 @@ const STARTER_SCHEME: &str = "kakaogamesstarter";
 const FIELD_NAMES: [&str; 5] = ["gameCode", "gameStatus", "execute", "token", "userCode"];
 const SECRET_FIELDS: [&str; 2] = ["token", "userCode"];
 
-const INIT_SCRIPT: &str = include_str!("inject.js");
+// 진단(inject.js)과 클릭 자동화(automation.js)를 모든 카카오 창에 함께 주입한다.
+const INIT_SCRIPT: &str = concat!(include_str!("inject.js"), "\n", include_str!("automation.js"));
 
 static LOG: OnceLock<Mutex<File>> = OnceLock::new();
 
