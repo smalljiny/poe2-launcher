@@ -1,7 +1,7 @@
-// POE2 카카오 런처 시제품.
+// POE2 카카오 런처.
 // 카카오 POE2 홈페이지를 띄우고, 게임 시작 버튼이 여는 kakaogamesstarter:// 링크를
 // 가로채 카카오 스타터 대신 POE2_Launcher.exe를 직접 실행한 뒤 종료한다.
-// 환경변수 POE2_POC_DRY_RUN을 설정하면 실행하지 않고 로그만 남긴다.
+// 환경변수 POE2_DRY_RUN을 설정하면 실행하지 않고 로그만 남긴다.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod launch;
@@ -98,8 +98,8 @@ fn starter_link_received(app: &AppHandle, via: &str, raw: &str) {
             return;
         }
     };
-    if std::env::var_os("POE2_POC_DRY_RUN").is_some() {
-        log("POE2_POC_DRY_RUN이 설정되어 있어 게임을 실행하지 않습니다.");
+    if std::env::var_os("POE2_DRY_RUN").is_some() {
+        log("POE2_DRY_RUN이 설정되어 있어 게임을 실행하지 않습니다.");
         set_main_title(app, "스타터 링크 수신됨 - 실행 안 함 (DRY RUN)");
         return;
     }
@@ -147,7 +147,7 @@ fn offer_game_setup(app: &AppHandle) {
     let ask = "이 환경에 Path of Exile 2(카카오게임즈)가 설치되어 있지 않습니다.\n\n\
                카카오게임즈 공식 설치 프로그램(PathOfExile2_Setup.exe)을 내려받아 실행할까요?\n\
                설치가 끝나면 이 런처를 다시 실행하세요.";
-    if !launch::ask_yes_no("POE2 런처 시제품", ask) {
+    if !launch::ask_yes_no("POE2 런처", ask) {
         log("게임 설치를 사용자가 취소했습니다.");
         return;
     }
@@ -247,7 +247,7 @@ fn is_manual(args: &[String]) -> bool {
 
 /// automation.js가 홈페이지에서 부른다. 처음 한 번만 true를 돌려준다.
 #[tauri::command]
-fn poc_take_autostart(webview: tauri::WebviewWindow) -> bool {
+fn take_autostart(webview: tauri::WebviewWindow) -> bool {
     if webview.label() != "main" {
         return false;
     }
@@ -260,14 +260,14 @@ fn poc_take_autostart(webview: tauri::WebviewWindow) -> bool {
 
 fn set_main_title(app: &AppHandle, status: &str) {
     if let Some(window) = app.get_webview_window("main") {
-        let _ = window.set_title(&format!("POE2 런처 시제품 - {status}"));
+        let _ = window.set_title(&format!("POE2 런처 - {status}"));
     }
 }
 
 /// 주입 스크립트가 보내는 진단 로그. 원격 페이지가 부르므로 길이를 제한하고,
 /// 스타터 링크가 섞여 오면 원문 대신 가린 내용을 남긴다.
 #[tauri::command]
-fn poc_log(app: AppHandle, kind: String, detail: String) {
+fn page_log(app: AppHandle, kind: String, detail: String) {
     let kind: String = kind.chars().take(32).collect();
     let detail: String = detail.chars().take(2000).collect();
     if is_starter_link(&detail) {
@@ -327,7 +327,7 @@ fn open_popup(app: &AppHandle, url: Url, features: NewWindowFeatures) -> NewWind
     let label = format!("popup-{}", POPUP_COUNT.fetch_add(1, Ordering::Relaxed));
     let blank = WebviewUrl::External("about:blank".parse().expect("about:blank"));
     match kakao_window(app, &label, blank)
-        .title("POE2 런처 시제품 - 팝업")
+        .title("POE2 런처 - 팝업")
         .window_features(features)
         .build()
     {
@@ -373,23 +373,42 @@ fn fit_zoom(window: &tauri::WebviewWindow) {
     let _ = window.set_zoom(zoom);
 }
 
+/// 시제품 시절 식별자(local.poe2-launcher-poc)의 데이터 폴더를 새 식별자 폴더로 옮긴다.
+/// WebView2 프로필(로그인 쿠키)이 이 안에 있어서, 옮기지 않으면 다시 로그인해야 한다.
+const PROTOTYPE_DATA_DIR: &str = "local.poe2-launcher-poc";
+
+fn migrate_prototype_data(data_dir: &Path) -> Option<String> {
+    let old = data_dir.parent()?.join(PROTOTYPE_DATA_DIR);
+    if data_dir.exists() || !old.is_dir() {
+        return None;
+    }
+    Some(match std::fs::rename(&old, data_dir) {
+        Ok(()) => format!("이전 데이터 폴더를 옮겼습니다: {} → {}", old.display(), data_dir.display()),
+        Err(err) => format!("이전 데이터 폴더를 옮기지 못했습니다({err}). 다시 로그인해야 할 수 있습니다."),
+    })
+}
+
 fn main() {
     tauri::Builder::default()
         // 중복 실행 방지. 공식 문서 권장대로 가장 먼저 등록한다.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             on_second_instance(app, &args)
         }))
-        .invoke_handler(tauri::generate_handler![poc_log, poc_take_autostart])
+        .invoke_handler(tauri::generate_handler![page_log, take_autostart])
         .setup(|app| {
             let args: Vec<String> = std::env::args().collect();
             AUTO_START_PENDING.store(!is_manual(&args), Ordering::SeqCst);
+            let migrated = migrate_prototype_data(&app.path().app_local_data_dir()?);
             let log_dir = app.path().app_log_dir()?;
             std::fs::create_dir_all(&log_dir)?;
-            open_log(&log_dir.join("poc.log"))?;
+            open_log(&log_dir.join("launcher.log"))?;
+            if let Some(result) = migrated {
+                log(&result);
+            }
             log_environment(app.handle());
 
             let window = kakao_window(app.handle(), "main", WebviewUrl::External(START_URL.parse()?))
-                .title("POE2 런처 시제품")
+                .title("POE2 런처")
                 .inner_size(1280.0, 800.0)
                 .build()?;
             fit_zoom(&window);

@@ -1,17 +1,17 @@
 // 카카오 페이지에 주입하는 스크립트.
 // 1) 새 창으로 열리는 스타터 링크를 현재 창 이동으로 바꿔 on_navigation에 잡히게 한다.
-// 2) 게임 시작 흐름이 어디서 멈추는지 보도록 주요 단계를 Rust 로그(poc_log)로 보낸다.
+// 2) 게임 시작 흐름이 어디서 멈추는지 보도록 주요 단계를 Rust 로그(page_log)로 보낸다.
 //    주소는 호스트와 경로만 보내고, 스타터 링크는 Rust 쪽에서 토큰을 가린다.
 (() => {
-  if (window.__poe2PocInstalled) return;
-  window.__poe2PocInstalled = true;
+  if (window.__poe2LauncherInstalled) return;
+  window.__poe2LauncherInstalled = true;
 
   const isStarter = (url) =>
     typeof url === 'string' && url.trim().toLowerCase().startsWith('kakaogamesstarter:');
 
   const report = (kind, detail) => {
     try {
-      window.__TAURI_INTERNALS__.invoke('poc_log', {
+      window.__TAURI_INTERNALS__.invoke('page_log', {
         kind: String(kind),
         detail: String(detail ?? '').slice(0, 2000),
       });
@@ -99,7 +99,7 @@
 
   // 게임 시작 함수가 실제로 불리는지 본다. 페이지 스크립트가 늦게 정의하므로 로드 후 감싼다.
   const wrap = (owner, key, label) => {
-    if (!owner || typeof owner[key] !== 'function' || owner[key].__poc) return;
+    if (!owner || typeof owner[key] !== 'function' || owner[key].__poe2Wrapped) return;
     const original = owner[key];
     owner[key] = function () {
       // 인자에 토큰이 섞일 수 있으므로 긴 문자열은 길이만 남긴다.
@@ -110,7 +110,7 @@
       report('call', `${label}(${args.join(', ').slice(0, 300)})`);
       return original.apply(this, arguments);
     };
-    owner[key].__poc = true;
+    owner[key].__poe2Wrapped = true;
   };
   const wrapAll = () => {
     wrap(window.kgPoe, 'launch', 'kgPoe.launch');

@@ -104,7 +104,7 @@ pub fn ask_yes_no(title: &str, text: &str) -> bool {
 pub fn download_setup() -> Result<PathBuf, String> {
     use std::{ffi::OsStr, os::windows::ffi::OsStrExt, ptr};
     use windows_sys::Win32::System::Com::Urlmon::URLDownloadToFileW;
-    let dir = std::env::temp_dir().join("poe2-launcher-poc");
+    let dir = std::env::temp_dir().join("poe2-launcher");
     std::fs::create_dir_all(&dir).map_err(|err| format!("임시 폴더를 만들지 못했습니다: {err}"))?;
     let target = dir.join("PathOfExile2_Setup.exe");
     let _ = std::fs::remove_file(&target);

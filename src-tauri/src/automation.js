@@ -1,13 +1,13 @@
 // 카카오 게임 시작 흐름의 반복 클릭을 대신한다.
 // 사용자가 직접 해야 하는 단계(아이디/비밀번호 입력, QR, 보안센터 인증, UAC)는 건드리지 않는다.
-// 각 동작은 페이지마다 한 번만 하고, 무엇을 눌렀는지 Rust 로그(poc_log)에 남긴다.
+// 각 동작은 페이지마다 한 번만 하고, 무엇을 눌렀는지 Rust 로그(page_log)에 남긴다.
 (() => {
   if (window.__poe2AutoInstalled || window !== window.top) return;
   window.__poe2AutoInstalled = true;
 
   const report = (detail) => {
     try {
-      window.__TAURI_INTERNALS__.invoke('poc_log', { kind: 'auto', detail: String(detail) });
+      window.__TAURI_INTERNALS__.invoke('page_log', { kind: 'auto', detail: String(detail) });
     } catch (_) {}
   };
 
@@ -47,14 +47,14 @@
     });
   }
 
-  // 1-1. POE2 홈페이지: 게임 시작 버튼. 실행 한 번에 한 번만 누르도록 Rust(poc_take_autostart)에 묻는다.
+  // 1-1. POE2 홈페이지: 게임 시작 버튼. 실행 한 번에 한 번만 누르도록 Rust(take_autostart)에 묻는다.
   //      페이지 스크립트(kgPoe)가 준비되고 버튼이 보일 때까지 기다린다.
   if (host === 'pathofexile2.kakaogames.com' && (path === '' || path === '/main')) {
     steps.push(() => {
       const button = document.querySelector('.btn_start');
       if (done.has('auto-start') || !window.kgPoe || !isVisible(button)) return;
       done.add('auto-start');
-      window.__TAURI_INTERNALS__.invoke('poc_take_autostart').then((take) => {
+      window.__TAURI_INTERNALS__.invoke('take_autostart').then((take) => {
         if (take) {
           report('게임 시작 버튼 자동 클릭');
           button.click();

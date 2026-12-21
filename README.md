@@ -1,13 +1,13 @@
-# POE2 카카오 런처 시제품
+# POE2 카카오 런처
 
-카카오 스타터와 브라우저 없이 POE2(카카오)를 실행하는 가벼운 Tauri 런처 시제품입니다.
-실행하면 로그인과 게임 시작을 자동으로 진행하고, Windows에서는 UAC 확인만 누르면 되고, 스팀덱(Proton)에서도 동작을 확인했습니다.
+카카오 스타터와 브라우저 없이 POE2(카카오)를 실행하는 가벼운 Tauri 런처입니다(실행 파일 약 3MB, 게임 중에는 상주하지 않음).
+실행하면 로그인과 게임 시작을 자동으로 진행합니다. Windows에서는 UAC 확인만 누르면 되고, 스팀덱(Proton)에서도 동작을 확인했습니다.
 
 ## 사용법
 
-- `poe2-launcher-poc.exe`: 홈페이지를 열고 게임 시작 버튼을 자동으로 누릅니다.
-- `poe2-launcher-poc.exe --manual`: 홈페이지만 열고 시작 버튼은 직접 누릅니다.
-- 환경변수 `POE2_POC_DRY_RUN`을 설정하면 스타터 링크까지만 진행하고 게임은 실행하지 않습니다.
+- `poe2-launcher.exe`: 홈페이지를 열고 게임 시작 버튼을 자동으로 누릅니다.
+- `poe2-launcher.exe --manual`: 홈페이지만 열고 시작 버튼은 직접 누릅니다.
+- 환경변수 `POE2_DRY_RUN`을 설정하면 스타터 링크까지만 진행하고 게임은 실행하지 않습니다.
 - 처음 한 번은 카카오 로그인 화면에서 직접 로그인해야 합니다. **"간편로그인 정보 저장"**이 켜져 있어야(자동으로 체크함) 다음부터 로그인이 자동으로 진행됩니다.
 
 ## 동작
@@ -27,7 +27,9 @@
 
 ## 로그
 
-`%LOCALAPPDATA%\local.poe2-launcher-poc\logs\poc.log`
+`%LOCALAPPDATA%\io.github.smalljiny.poe2-launcher\logs\launcher.log`
+
+시제품(`poe2-launcher-poc`)의 데이터 폴더 `local.poe2-launcher-poc`가 있으면 처음 실행할 때 이 폴더로 옮겨 로그인 상태를 이어 갑니다.
 
 - 페이지 이동, API 요청, 자동 클릭(`[페이지 auto]`), 스크립트 오류를 남깁니다. 주소는 호스트와 경로만 남깁니다.
 - `token`, `userCode`, 이름을 모르는 링크 필드, 16자 넘는 인자 값은 길이와 앞 두 글자만 남깁니다.
@@ -42,7 +44,7 @@ cd src-tauri
 cargo test
 cargo test -- --ignored --nocapture   # 이 PC의 게임 폴더 찾기 확인
 cargo run                             # 개발 실행(콘솔에도 로그 출력)
-cargo build --release                 # target\release\poe2-launcher-poc.exe
+cargo build --release                 # target\release\poe2-launcher.exe
 ```
 
 ## 스팀덱 (SteamOS, 확인됨)
@@ -52,7 +54,7 @@ Proton Experimental에서 로그인부터 게임 실행까지 확인했습니다
 1. Windows에서 `cargo build --release`로 만든 exe와 [WebView2 고정 버전](https://developer.microsoft.com/microsoft-edge/webview2/)(x64 `.cab`, 압축 해제)을 한 폴더에 둡니다.
    ```
    /home/deck/Applications/poe2-launcher-steamdeck/
-     poe2-launcher-poc.exe
+     poe2-launcher.exe
      webview2/            ← msedgewebview2.exe가 바로 들어 있는 폴더
    ```
 2. 데스크톱 모드에서 exe를 비 Steam 게임으로 추가하고(파일 관리자 우클릭 → Add to Steam), 속성 → 호환성에서 **Proton Experimental**을 지정합니다.
@@ -64,7 +66,7 @@ Proton Experimental에서 로그인부터 게임 실행까지 확인했습니다
 4. 실행해서 로그인합니다. 새 기기라 카카오 로그인과 본인 확인이 한 번 필요합니다.
 5. 같은 Proton 환경에 게임이 없으면 공식 설치 프로그램을 받아 실행할지 묻습니다. 기본 경로로 설치하고, 게임 데이터를 받은 뒤 런처를 다시 실행합니다.
 
-로그: `~/.local/share/Steam/steamapps/compatdata/<appid>/pfx/drive_c/users/steamuser/AppData/Local/local.poe2-launcher-poc/logs/poc.log`
+로그: `~/.local/share/Steam/steamapps/compatdata/<appid>/pfx/drive_c/users/steamuser/AppData/Local/io.github.smalljiny.poe2-launcher/logs/launcher.log`
 
 ## 참고
 
