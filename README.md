@@ -63,8 +63,8 @@ cargo build --release                 # target\release\poe2-launcher.exe
 태그 메시지의 `## 제목` 줄이 주석으로 지워지지 않도록 `--cleanup=verbatim`을 붙입니다.
 
 ```
-git tag -a v0.3.0 --cleanup=verbatim -F notes.md main
-git push origin v0.3.0
+git tag -a v0.3.1 --cleanup=verbatim -F notes.md main
+git push origin v0.3.1
 ```
 
 ## 스팀덱 (SteamOS, 동작 확인됨)
@@ -76,7 +76,7 @@ Proton Experimental에서 로그인부터 게임 실행까지 정상 동작을 �
 | 항목 | 내려받는 크기 | 설치 후 크기 | 위치 |
 |---|---|---|---|
 | 런처 (`poe2-launcher.exe`) | 약 4MB | 약 4MB | 런처를 둔 폴더 |
-| WebView2 고정 버전 (로그인 화면 표시용, 처음 한 번) | 약 417MB | 약 940MB | A: Proton 환경 내 앱 데이터 폴더 / B: 설치 폴더의 `webview2` |
+| WebView2 고정 버전 (로그인 화면 표시용, 처음 한 번) | 약 417MB | 약 940MB | Proton 환경 내 앱 데이터 폴더 |
 | POE2 설치 프로그램 (`PathOfExile2_Setup.exe`) | 약 7MB | — | 임시 폴더 |
 | **POE2 게임 본체** | 설치 후 POE2_Launcher가 내려받음 | **약 190GB** (개발 PC 실측, 대부분 `Content.ggpk`) | Proton 환경 내 `C:\Daum Games\Path of Exile2` |
 
@@ -84,16 +84,9 @@ Proton Experimental에서 로그인부터 게임 실행까지 정상 동작을 �
 - 게임 본체 크기는 개발 PC에 설치된 폴더의 크기를 잰 값입니다. 패치가 쌓이면 `Content.ggpk`가 커지므로, 새로 설치하면 이보다 작을 수 있습니다.
 - WebView2와 게임은 모두 해당 Steam 항목의 Proton 환경(`~/.local/share/Steam/steamapps/compatdata/<appid>/`) 안에 저장됩니다. 이 폴더는 **내장 저장소**에 있으니 여유 공간을 먼저 확인하세요.
 
-설치 방법은 두 가지입니다. 어느 쪽이든 **데스크톱 모드**에서 진행합니다.
+### 설치
 
-| | A. 바이너리를 받아 직접 설정 | B. 설치 스크립트 |
-|---|---|---|
-| 하는 일 | Release에서 exe를 받고, Steam 등록과 Proton 지정을 직접 함 | 스크립트가 exe를 받고, Steam 등록, Proton 지정, 실행 옵션까지 함 |
-| WebView2 | 런처가 처음 실행할 때 내려받음(진행률 창) | 압축 도구가 있으면 스크립트가 미리 받아 둠, 없으면 A와 같이 런처가 받음 |
-| Steam 설정 파일 | 건드리지 않음 | `shortcuts.vdf`, `config.vdf`를 백업한 뒤 고침 |
-| 알맞은 경우 | Steam 설정 파일을 건드리고 싶지 않을 때 | 한 번에 끝내고 싶을 때 |
-
-### A. 바이너리를 받아 직접 설정
+**데스크톱 모드**에서 진행합니다.
 
 1. 스팀덱 브라우저에서 [Releases](https://github.com/smalljiny/poe2-launcher/releases/latest)의 `poe2-launcher.exe`를 받아, 고정된 위치에 둡니다. 이 문서에서는 `/home/deck/Applications/poe2-launcher-steamdeck/`를 예로 듭니다.
 2. 받은 파일의 해시가 릴리스 본문의 SHA-256과 같은지 확인합니다(Konsole).
@@ -106,54 +99,24 @@ Proton Experimental에서 로그인부터 게임 실행까지 정상 동작을 �
 5. 로그인합니다. 새 기기이므로 카카오 로그인과 본인 확인이 한 번 필요합니다.
 6. 같은 Proton 환경에 게임이 설치되어 있지 않으면 공식 설치 프로그램을 내려받아 실행할지 묻습니다. 기본 경로로 설치하고, 게임 데이터를 내려받은 뒤 런처를 다시 실행합니다.
 
-### B. 설치 스크립트
+### 업데이트
 
-[`scripts/steamdeck-install.sh`](scripts/steamdeck-install.sh)가 다음을 순서대로 합니다.
+새 `poe2-launcher.exe`를 받아 **같은 위치의 파일을 덮어씁니다.** Steam 항목은 지우거나 새로 추가하지 마세요. 항목을 새로 만들면 Proton 환경도 새로 만들어져 로그인과 게임 설치를 다시 해야 합니다.
 
-1. 최신 릴리스의 `poe2-launcher.exe`를 받아 SHA-256을 확인하고 설치 폴더에 둡니다.
-2. WebView2 고정 버전을 받아 SHA-256을 확인하고 설치 폴더의 `webview2`에 풉니다(런처와 같은 주소·해시).
-   cab 압축을 풀 도구(`bsdtar`, `cabextract`, `7z`)가 없으면(**SteamOS 기본 상태**) 이 단계는 건너뜁니다. 이때는 런처가 처음 실행할 때 WebView2를 진행률 창과 함께 받아 두고, 5의 실행 옵션은 그 폴더(`C:\users\steamuser\AppData\Local\io.github.smalljiny.poe2-launcher\webview2\<버전>`)를 가리킵니다.
-3. Steam 설정 파일(`userdata/<계정>/config/shortcuts.vdf`, `config/config.vdf`)을 `*.poe2-launcher-backup-<시각>`으로 백업합니다.
-4. 비 Steam 게임 "POE2 Launcher"로 등록하고 **Proton Experimental**을 지정합니다.
-5. 실행 옵션에 `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER`를 넣습니다. 경로는 2의 결과에 맞춰 자동으로 만듭니다. 런처는 이 폴더가 비어 있으면 설정을 무시하고 WebView2를 받습니다.
+### v0.3.0 설치 스크립트를 사용한 경우
 
-이미 등록되어 있으면 같은 항목의 경로와 실행 옵션만 갱신하므로, 새 버전으로 올릴 때도 다시 실행하면 됩니다.
+설치 스크립트(`steamdeck-install.sh`)는 v0.3.1에서 없앴습니다. 이미 설치한 환경은 그대로 쓸 수 있고, 업데이트는 위와 같이 exe만 바꾸면 됩니다.
 
-**실행 방법 (Konsole)**
+스크립트가 WebView2를 런처 옆 `webview2` 폴더에 풀어 두었다면, 런처가 쓰는 WebView2 버전이 올라가도 그 폴더의 버전을 계속 씁니다. 런처가 WebView2를 관리하게 하려면 다음과 같이 합니다.
 
-1. **Steam을 완전히 종료합니다.** Steam이 켜져 있으면 스크립트가 멈춥니다. 켜져 있는 동안 설정 파일을 고치면 Steam이 종료하면서 덮어쓰기 때문입니다.
-   - 데스크톱 모드: Steam 메뉴 → 종료(Exit). 트레이 아이콘 우클릭 → Exit Steam도 됩니다.
-   - 게임 모드나 Bazzite처럼 Steam이 항상 떠 있는 환경: Konsole에서 `steam -shutdown`을 실행합니다. `pgrep -x steam`에 아무것도 나오지 않으면 꺼진 것입니다. 끝난 뒤에는 데스크톱 모드에서 Steam을 다시 실행하거나 게임 모드로 돌아갑니다.
-2. 스크립트를 받아 **내용을 확인한 뒤** 실행합니다.
-   ```
-   curl -fsSLO https://raw.githubusercontent.com/smalljiny/poe2-launcher/main/scripts/steamdeck-install.sh
-   less steamdeck-install.sh
-   bash steamdeck-install.sh
-   ```
-3. Steam을 다시 실행하면 라이브러리에 "POE2 Launcher"가 보입니다. 실행 후의 과정은 A의 5~6단계와 같습니다.
+1. Steam 항목 속성 → 일반 → 실행 옵션에서 `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER='…' %command%`를 지웁니다.
+2. 런처 옆에 `webview2` 폴더가 있으면 지웁니다. 다음 실행 때 런처가 WebView2(약 417MB)를 내려받을지 묻습니다.
 
-설정을 바꾸려면 환경 변수를 앞에 붙입니다.
-```
-POE2_INSTALL_DIR=/home/deck/Games/poe2 POE2_APP_NAME="POE2" bash steamdeck-install.sh
-```
-
-| 환경 변수 | 기본값 | 설명 |
-|---|---|---|
-| `POE2_INSTALL_DIR` | `~/Applications/poe2-launcher-steamdeck` | 설치 폴더 |
-| `POE2_APP_NAME` | `POE2 Launcher` | Steam에 보일 이름 |
-| `POE2_STEAM_USER` | (자동) | Steam 계정이 여럿일 때 `userdata` 아래 계정 번호 |
-| `POE2_PROTON` | `proton_experimental` | 호환성 도구 이름 |
-
-문제가 생기면 Steam을 끈 상태에서 백업 파일을 원래 이름으로 되돌리면 됩니다.
-백업은 실행할 때마다 하나씩 생깁니다. 정상 동작을 확인했다면 오래된 백업은 지워도 됩니다.
-```
-ls ~/.local/share/Steam/config/*.poe2-launcher-backup-* ~/.local/share/Steam/userdata/*/config/*.poe2-launcher-backup-*
-rm ~/.local/share/Steam/config/*.poe2-launcher-backup-* ~/.local/share/Steam/userdata/*/config/*.poe2-launcher-backup-*
-```
+정상 동작을 확인했다면 스크립트가 만든 Steam 설정 백업(`*.poe2-launcher-backup-*`)은 지워도 됩니다. 위치는 `~/.local/share/Steam/config/`와 `~/.local/share/Steam/userdata/<계정>/config/`입니다.
 
 ### WebView2를 직접 지정하는 방법 (선택)
 
-자동으로 내려받지 않고 WebView2 고정 버전 폴더를 직접 준비해 지정할 수도 있습니다(B 스크립트가 하는 일과 같습니다). [Microsoft WebView2 다운로드 페이지](https://developer.microsoft.com/microsoft-edge/webview2/)에서 Fixed Version x64 `.cab` 파일을 내려받아 압축을 풀고(`bsdtar -xf <파일>.cab`), `msedgewebview2.exe`가 바로 들어 있는 폴더를 지정합니다.
+자동으로 내려받지 않고 WebView2 고정 버전 폴더를 직접 준비해 지정할 수도 있습니다. [Microsoft WebView2 다운로드 페이지](https://developer.microsoft.com/microsoft-edge/webview2/)에서 Fixed Version x64 `.cab` 파일을 내려받아 압축을 풀고(`bsdtar -xf <파일>.cab`), `msedgewebview2.exe`가 바로 들어 있는 폴더를 지정합니다.
 
 - **exe 파일 옆에 두기:** exe 파일과 같은 폴더에 `webview2` 폴더를 두면 따로 설정하지 않아도 자동으로 사용합니다.
 - **실행 옵션으로 지정:** Steam 항목 속성 → 일반 → 실행 옵션에 아래 내용을 입력합니다.
