@@ -51,7 +51,7 @@ pub enum Runtime {
 /// 창을 만들기 전에 부른다. 필요하면 확인을 받아 고정 버전을 받고, 환경변수를 설정한다.
 pub fn ensure(data_dir: &Path, log: fn(&str)) -> Runtime {
     if let Some(folder) = std::env::var_os(ENV_FOLDER) {
-        // 설치 스크립트나 실행 옵션이 가리키는 폴더가 지워졌으면 무시하고 아래에서 다시 찾거나 받는다.
+        // 실행 옵션이 가리키는 폴더가 지워졌으면 무시하고 아래에서 다시 찾거나 받는다.
         if Path::new(&folder).join(BROWSER_EXE).is_file() {
             return Runtime::FromEnv(folder.to_string_lossy().into_owned());
         }
@@ -258,25 +258,6 @@ fn sha256_file(path: &Path, cancel: &AtomicBool) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn install_script_pins_the_same_runtime() {
-        let script = include_str!("../../scripts/steamdeck-install.sh");
-        assert!(script.contains(&format!("WEBVIEW2_VERSION=\"{FIXED_VERSION}\"")), "버전");
-        assert!(script.contains(&format!("WEBVIEW2_URL=\"{FIXED_URL}\"")), "주소");
-        assert!(script.contains(&format!("WEBVIEW2_SHA256=\"{FIXED_SHA256}\"")), "SHA-256");
-        // 스크립트가 가리키는 "런처가 받아 두는 폴더"도 앱 식별자(데이터 폴더 이름)와 같아야 한다.
-        let conf = include_str!("../tauri.conf.json");
-        let identifier = conf
-            .split("\"identifier\":")
-            .nth(1)
-            .and_then(|rest| rest.split('"').nth(1))
-            .expect("tauri.conf.json의 identifier");
-        assert!(
-            script.contains(&format!(r"AppData\\Local\\{identifier}\\webview2\\")),
-            "런처 데이터 폴더({identifier})"
-        );
-    }
 
     #[test]
     fn hashes_known_value() {
